@@ -13,6 +13,10 @@ import net.frameblend.output.VelocityShaderManager;
 import net.frameblend.output.config.ConfigManager;
 import net.frameblend.output.recording.RecordingShaderManager;
 import net.frameblend.output.recording.OutputMotionBlur;
+import net.frameblend.output.recording.WorldRenderStateSnapshot;
+import net.minecraft.client.renderer.state.level.LevelRenderState;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Final;
 import net.frameblend.output.util.ClientRenderTargets;
 import net.frameblend.output.util.IrisCompat;
 import org.joml.Matrix4f;
@@ -26,6 +30,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(value = LevelRenderer.class, priority = 800)
 public class MixinLevelRenderer {
+    @Shadow @Final private LevelRenderState levelRenderState;
+    @Unique private final WorldRenderStateSnapshot fbo$worldInputs = new WorldRenderStateSnapshot();
     @Unique private final Matrix4f prevModelView = new Matrix4f(), prevProjection = new Matrix4f();
     @Unique private final Matrix4f scratchModelView = new Matrix4f(), scratchProjection = new Matrix4f();
     @Unique private double prevCamX, prevCamY, prevCamZ;
@@ -57,8 +63,13 @@ public class MixinLevelRenderer {
             fbo$remember(modelView, camera.projectionMatrix, camera);
         }
         if (velocity) {
-            OutputMotionBlur.renderWorld(ClientRenderTargets.getMain(Minecraft.getInstance()), fbo$singleBlur(),
-                    () -> original.call(allocator, deltaTracker, outline, camera, modelView, fog, fogColor, sky));
+            fbo$worldInputs.capture(levelRenderState);
+            try {
+                OutputMotionBlur.renderWorld(ClientRenderTargets.getMain(Minecraft.getInstance()), fbo$singleBlur(), () -> {
+                    if (OutputMotionBlur.isScenePass()) fbo$worldInputs.restore(levelRenderState);
+                    original.call(allocator, deltaTracker, outline, camera, modelView, fog, fogColor, sky);
+                });
+            } finally { fbo$worldInputs.clear(); }
         } else original.call(allocator, deltaTracker, outline, camera, modelView, fog, fogColor, sky);
     }
 
