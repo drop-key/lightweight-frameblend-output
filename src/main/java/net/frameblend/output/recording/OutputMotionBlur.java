@@ -12,9 +12,10 @@ public final class OutputMotionBlur {
     private static RenderTarget scene, referenceScene;
     private static boolean ready, scenePass, preEntityReached, referencePass;
     private static ReplayObserver observer;
-    private static boolean captureBaseActive, baseCaptured, baseMature, basePreBlurred;
+    private static boolean captureBaseActive, baseCaptured, basePreBlurred;
+    private static final TerrainVisibilityTracker terrainVisibility = new TerrainVisibilityTracker();
     private static long baseEpoch;
-    public static void observeTerrainVisibility(float visibility) { if(captureBaseActive && visibility != 1.0f) baseMature=false; }
+    public static void observeTerrainVisibility(float visibility) { if (captureBaseActive) terrainVisibility.observe(visibility); }
     private static long reusedBases, preparedBases;
     public static long preparedBases() { return preparedBases; }
     public static long reusedBases() { return reusedBases; }
@@ -67,11 +68,11 @@ public final class OutputMotionBlur {
             return;
         }
         captureBaseActive = optimizeReplay() && !Boolean.getBoolean("frameblendoutput.fullWorldBase");
-        baseMature = true;
+        terrainVisibility.reset();
         baseEpoch = TerrainRenderEpoch.epoch();
         try { render.run(); }
         finally { captureBaseActive = false; }
-        baseCaptured &= baseMature && baseEpoch == TerrainRenderEpoch.epoch();
+        baseCaptured &= terrainVisibility.canReuse() && baseEpoch == TerrainRenderEpoch.epoch();
         try {
             preEntityReached = false;
             inScene(() -> {
@@ -104,7 +105,7 @@ public final class OutputMotionBlur {
     }
 
     public static void beforeEntities(boolean singleBlur) {
-        if (captureBaseActive && baseMature && !scenePass && baseEpoch == TerrainRenderEpoch.epoch()) {
+        if (captureBaseActive && terrainVisibility.canReuse() && !scenePass && baseEpoch == TerrainRenderEpoch.epoch()) {
             try {
                 var main = net.frameblend.output.util.ClientRenderTargets.getMain(Minecraft.getInstance());
                 if (observer != null) observer.beforeBaseCopy();

@@ -161,6 +161,9 @@ jar {
 
 // Opt-in full Minecraft renderer regression; runs in an isolated test world.
 if (project.hasProperty('verifyOriginalScene')) {
+    if (project.hasProperty('rendererCompatibilityMods')) {
+        dependencies { runtimeOnly fileTree(project.property('rendererCompatibilityMods')) { include '*.jar' } }
+    }
     fabricApi.configureTests {
         createSourceSet = true
         modId = 'frameblendoutput_scene_test'

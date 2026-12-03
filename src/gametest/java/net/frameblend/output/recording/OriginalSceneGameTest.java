@@ -24,6 +24,7 @@ public final class OriginalSceneGameTest implements FabricClientGameTest {
             });
             context.waitTicks(2);
             world.getClientLevel().waitForChunksRender();
+            boolean sodium=net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("sodium");
             long preparedBasesBefore=OutputMotionBlur.preparedBases();
             long reusedBasesBefore=OutputMotionBlur.reusedBases();
             long directPassesBefore=net.frameblend.output.shader.VelocityPassRenderer.completedPasses();
@@ -63,8 +64,9 @@ public final class OriginalSceneGameTest implements FabricClientGameTest {
                 }
             }
             if (!SpoutFrameSender.isOpenGlBackend() && !Boolean.getBoolean("frameblendoutput.fullReplay") && !Boolean.getBoolean("frameblendoutput.originalVelocityPasses") && net.frameblend.output.shader.VelocityPassRenderer.completedPasses() <= directPassesBefore) throw new AssertionError("Direct velocity passes were not exercised");
-            if (!SpoutFrameSender.isOpenGlBackend() && !Boolean.getBoolean("frameblendoutput.fullReplay") && !Boolean.getBoolean("frameblendoutput.fullWorldBase") && OutputMotionBlur.reusedBases() <= reusedBasesBefore) throw new AssertionError("Shared world base was never exercised");
+            if (!sodium && !SpoutFrameSender.isOpenGlBackend() && !Boolean.getBoolean("frameblendoutput.fullReplay") && !Boolean.getBoolean("frameblendoutput.fullWorldBase") && OutputMotionBlur.reusedBases() <= reusedBasesBefore) throw new AssertionError("Shared world base was never exercised");
             if (OutputMotionBlur.reusedBases()>reusedBasesBefore && OutputMotionBlur.preparedBases()<=preparedBasesBefore) throw new AssertionError("Direct pre-entity destination was not exercised");
+            if (sodium && OutputMotionBlur.reusedBases()!=reusedBasesBefore) throw new AssertionError("Sodium terrain was shared without vanilla visibility evidence");
             System.out.println("[FBO TEST] Shared world base exercised in "+(OutputMotionBlur.reusedBases()-reusedBasesBefore)+" frames.");
             context.runOnClient(mc -> { OutputMotionBlur.setReplayObserver(null);parity.close();ConfigManager.getConfig().recordingOverlayEnabled = false; RecordingShaderManager.pauseOutput(); });
             context.waitTicks(2);

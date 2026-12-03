@@ -1,7 +1,6 @@
 package net.frameblend.output.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
-import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.client.renderer.SubmitNodeStorage;
@@ -107,12 +106,6 @@ public class MixinLevelRenderer {
         var terrain=original.call(renderer,view);
         if(fbo$shareFeatures && !OutputMotionBlur.isScenePass()) fbo$preparedTerrain=terrain;
         return terrain;
-    }
-
-    @ModifyExpressionValue(method="prepareChunkRenders",at=@At(value="INVOKE",target="Lnet/minecraft/client/renderer/chunk/SectionRenderDispatcher$RenderSection;getVisibility(J)F"))
-    private float fbo$observeTerrainFade(float visibility) {
-        OutputMotionBlur.observeTerrainVisibility(visibility);
-        return visibility;
     }
 
     @Inject(method = "lambda$render$0", at = @At("HEAD"), cancellable = true)

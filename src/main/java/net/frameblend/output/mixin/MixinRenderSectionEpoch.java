@@ -1,6 +1,8 @@
 package net.frameblend.output.mixin;
 
 import net.frameblend.output.recording.TerrainRenderEpoch;
+import net.frameblend.output.recording.OutputMotionBlur;
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.renderer.chunk.CompiledSectionMesh;
 import net.minecraft.client.renderer.chunk.SectionMesh;
@@ -14,6 +16,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 /** Tracks both mesh replacement and uploads into existing terrain allocations. */
 @Mixin(SectionRenderDispatcher.RenderSection.class)
 public abstract class MixinRenderSectionEpoch {
+    @ModifyReturnValue(method = "getVisibility", at = @At("RETURN"))
+    private float fbo$observeVisibility(float visibility) {
+        OutputMotionBlur.observeTerrainVisibility(visibility);
+        return visibility;
+    }
+
     @Inject(method = "setSectionMesh", at = @At("HEAD"))
     private void fbo$meshChanged(SectionMesh mesh, CallbackInfoReturnable<SectionMesh> ci) {
         TerrainRenderEpoch.markChanged();

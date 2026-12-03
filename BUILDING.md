@@ -45,6 +45,10 @@ other moderation concerns separately before resubmitting.
 - Normal CPU/shader/configuration tests run in hosted CI. GPU pixel/Spout tests
   require physical graphics hardware and are not claimed to run on the hosted
   runner.
+- A headless Fabric compatibility probe also replaces terrain preparation at a
+  higher Mixin priority, reproducing the Sodium launch-conflict condition. Visibility
+  observation must coexist with this overwrite and require positive per-frame
+  visibility evidence before sharing terrain.
 - A headless Fabric compatibility probe runs the actual transformed Minecraft
   ring-buffer cleanup method. It verifies that other mods' mapping-release HEAD
   callbacks run before buffers close, with both higher and lower Mixin priorities,
@@ -89,6 +93,11 @@ two compared views. Run separately for each renderer:
 ```
 
 Add `-PfullReplay -PoriginalVelocityPasses` to run the original-path control.
+For local renderer compatibility tests, add `-PrendererCompatibilityMods=PATH`
+pointing to a directory of independently obtained renderer/dependency JARs.
+Those JARs are runtime test inputs only; no third-party renderer is bundled in
+release artifacts. The launch hotfix was tested with Sodium 0.9.2+mc26.2 and
+Polydium 1.4.29, including its OneConfig/PolyCompose/Kotlin dependencies.
 GPU query timings include the shared base preparation and the compared OBS world pass in the isolated
 scene; they are not whole-game FPS benchmarks.
 
