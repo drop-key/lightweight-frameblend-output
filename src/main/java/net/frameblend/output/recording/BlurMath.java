@@ -11,13 +11,18 @@ final class BlurMath {
     }
 
     static float velocityStrength(ConfigEntries config, double frameSeconds) {
-        double ratio = Math.max(1.0, 1.0 / (frameSeconds * config.recordingOverlayTargetFPS));
+        return velocityStrength(config, frameSeconds, frameSeconds);
+    }
+
+    static float velocityStrength(ConfigEntries config, double frameSeconds, double renderFrameSeconds) {
+        double ratio = 1.0 / (frameSeconds * config.recordingOverlayTargetFPS);
         if (config.blurAlgorithm == ConfigEntries.BlurAlgorithm.HYBRID_BLENDING) {
             // Temporal integration supplies the remaining exposure; only fill
             // the interval between consecutive source frames with velocity.
-            return (float)Math.min(1.0, config.motionBlurStrength * ratio);
+            double renderRatio = 1.0 / (renderFrameSeconds * config.recordingOverlayTargetFPS);
+            return (float)(Math.min(1.0, config.motionBlurStrength * renderRatio) * renderFrameSeconds / frameSeconds);
         }
-        return (float)(config.motionBlurStrength * (config.refreshRateScaling ? ratio : 1.0));
+        return (float)(config.motionBlurStrength * (config.refreshRateScaling ? ratio : renderFrameSeconds / frameSeconds));
     }
 
     static int velocitySamples(ConfigEntries config, double frameSeconds) {

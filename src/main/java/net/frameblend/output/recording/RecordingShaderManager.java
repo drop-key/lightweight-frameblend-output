@@ -89,10 +89,98 @@ public class RecordingShaderManager {
     private static long    pauseCaptureUntilNanos  = 0L;
     private static boolean resourceReloadActive    = false;
     private static ConfigEntries.BlurAlgorithm lastAlgorithm;
+    private static boolean preparingHud, hudPending, warnedMissingHudHook;
+    private static RecordingOutputFrame hudDirect;
+    private static RenderTarget hudColor;
+    private static RenderTarget hudGameTarget;
+    private static HudOutputTarget hudTarget;
+    private static GraphicsResourceAllocator hudAllocator;
+    private static long hudTimingStart;
+    private static boolean hudRolling;
+
+    public static void prepareBeforeHud() {
+        ConfigEntries config = ConfigManager.getConfig();
+        if (!config.recordingOverlayEnabled || !config.usesVelocityBlur() || config.motionBlurStrength == 0 || savedAllocator == null) return;
+        preparingHud = true;
+        try { cancelHudFrame(); captureFinalFrameAndPresent(true); }
+        catch (Throwable failure) { handleCaptureFailure(failure); }
+        finally { preparingHud = false; }
+    }
+
+    public static RenderTarget hudReplayTarget(RenderTarget gameTarget) {
+        var source = hudGameTarget;
+        var output = hudTarget;
+        return hudPending && source != null && output != null && gameTarget != output
+                && gameTarget.getColorTexture() == source.getColorTexture() ? output : null;
+    }
+
+    public static void clearHudDepth() {
+        if (!hudPending) return;
+        try { hudTarget.clearDepth(); }
+        catch (Throwable failure) { handleCaptureFailure(failure); }
+    }
+
+    public static void replayMenuBackgroundBlur() {
+        if (!hudPending) return;
+        try {
+            var chain = Minecraft.getInstance().getShaderManager().getPostChain(Identifier.withDefaultNamespace("blur"), LevelTargetBundle.MAIN_TARGETS);
+            if (chain != null) chain.process(hudTarget, hudAllocator);
+        } catch (Throwable failure) { handleCaptureFailure(failure); }
+    }
+
+    public static void hudReplayFailed(Throwable failure) { handleCaptureFailure(failure); }
+
+    private static void queueHudFrame(RecordingOutputFrame direct, RenderTarget output, RenderTarget main, long timing, boolean rolling) {
+        if (hudTarget == null || hudTarget.width != output.width || hudTarget.height != output.height) {
+            if (hudTarget != null) hudTarget.destroyBuffers();
+            hudTarget = new HudOutputTarget(output.width, output.height,
+                    main.getDepthTexture() != null ? main.getDepthTexture().getFormat() : GpuFormat.D32_FLOAT);
+        }
+        hudTarget.attach(output);
+        hudTarget.clearDepth();
+        hudDirect = direct;
+        hudColor = output;
+        hudGameTarget = main;
+        hudTimingStart = timing;
+        hudRolling = rolling;
+        hudAllocator = savedAllocator;
+        hudPending = true;
+        warnedMissingHudHook = false;
+    }
+
+    private static void publishHudFrame(Minecraft mc) {
+        try {
+            savedAllocator = hudAllocator;
+            applyCursorOverlay(hudColor, mc, hudColor.width, hudColor.height);
+            long beforeSend = hudTimingStart == 0 ? 0 : System.nanoTime();
+            if (hudTimingStart != 0) CaptureGpuTimings.beforeSend();
+            if (hudDirect != null) hudDirect.finish(true);
+            else SpoutFrameSender.send(hudColor, hudColor.width, hudColor.height);
+            if (hudTimingStart != 0) CaptureGpuTimings.end();
+            CaptureTimings.record(hudTimingStart, beforeSend, hudRolling);
+        } finally {
+            cancelHudFrame();
+            savedAllocator = null;
+        }
+    }
+
+    private static void cancelHudFrame() {
+        var direct = hudDirect;
+        hudPending = false;
+        hudDirect = null;
+        hudColor = null;
+        hudGameTarget = null;
+        hudAllocator = null;
+        if (hudTarget != null) hudTarget.detach();
+        if (direct != null) direct.close();
+    }
 
     public static void captureCamera(Object world, org.joml.Matrix4fc view, org.joml.Matrix4fc projection,
                                      double x, double y, double z) {
         if (lastAlgorithm != ConfigManager.getConfig().blurAlgorithm) OutputMotionBlur.camera.reset();
+        ConfigEntries config = ConfigManager.getConfig();
+        OutputMotionBlur.camera.samplingWindowNanos = Math.min(8_000_000L,
+                Math.max(1_000_000L, BlurMath.exposureNanos(config.recordingOverlayTargetFPS, config.motionBlurStrength) / 2));
         OutputMotionBlur.beginFrame();
         OutputMotionBlur.camera.capture(world, System.nanoTime(), view, projection, x, y, z);
     }
@@ -109,6 +197,8 @@ public class RecordingShaderManager {
     }
 
     public static void captureAllocator(GraphicsResourceAllocator allocator) {
+        try { cancelHudFrame(); }
+        catch (Throwable failure) { handleCaptureFailure(failure); }
         savedAllocator = allocator;
     }
 
@@ -155,11 +245,32 @@ public class RecordingShaderManager {
         }
 
         Minecraft mc = Minecraft.getInstance();
+        if (!preparingHud && hudPending) {
+            publishHudFrame(mc);
+            return;
+        }
         RenderTarget main = ClientRenderTargets.getMain(mc);
         int w = main.width;
         int h = main.height;
         if (w <= 0 || h <= 0) {
             savedAllocator = null;
+            return;
+        }
+
+        if (!preparingHud && cfg.usesVelocityBlur() && cfg.motionBlurStrength > 0 && mc.level != null) {
+            // A client that replaces the pre-GUI hook must never fall back to
+            // blurring a completed HUD or sampling HUD pixels into the world.
+            if (!warnedMissingHudHook) {
+                warnedMissingHudHook = true;
+                System.err.println("[FBO] Pre-HUD capture unavailable; sending a sharp frame instead of blurring the HUD.");
+            }
+            ensureTargets(w, h);
+            savedAllocator = GraphicsResourceAllocator.UNPOOLED;
+            try {
+                copyTexture(main, recordingTarget);
+                applyCursorOverlay(recordingTarget, mc, w, h);
+                SpoutFrameSender.send(recordingTarget, w, h);
+            } finally { savedAllocator = null; }
             return;
         }
 
@@ -178,6 +289,7 @@ public class RecordingShaderManager {
             if (lastAlgorithm != cfg.blurAlgorithm) {
                 clearTemporalResources();
                 OutputMotionBlur.modeChanged(cfg.blurAlgorithm);
+                if (!cfg.usesVelocityBlur() && hudTarget != null) { hudTarget.destroyBuffers(); hudTarget = null; }
                 lastAlgorithm = cfg.blurAlgorithm;
             }
             boolean temporal = cfg.motionBlurStrength > 0 && (cfg.blurAlgorithm == ConfigEntries.BlurAlgorithm.FRAME_BLENDING
@@ -188,7 +300,12 @@ public class RecordingShaderManager {
                 if (cfg.motionBlurStrength == 0) OutputMotionBlur.copy(main, output);
                 else if (cfg.blurAlgorithm == ConfigEntries.BlurAlgorithm.VELOCITY_BASED) OutputMotionBlur.renderVelocity(main, output, cfg);
                 else OutputMotionBlur.renderAccumulation(main, output, cfg);
-                if (direct == null) applyCursorOverlay(output, mc, w, h);
+                if (direct == null && !preparingHud) applyCursorOverlay(output, mc, w, h);
+                if (preparingHud) {
+                    queueHudFrame(direct, output, main, timingStart, false);
+                    direct = null; // Ownership is retained through the GUI pass.
+                    return;
+                }
                 long beforeSend = timingStart == 0L ? 0L : System.nanoTime();
                 if (timingStart != 0L) CaptureGpuTimings.beforeSend();
                 if (direct != null) direct.finish(true);
@@ -223,7 +340,7 @@ public class RecordingShaderManager {
                 rollingExposure.updated(now);
             } else {
                 copyTexture(source, frame.target);
-                applyCursorOverlay(frame.target, mc, w, h);
+                if (!preparingHud) applyCursorOverlay(frame.target, mc, w, h);
                 boolean rebase = !cursorVisible && RollingExposureRenderer.available();
                 if (composeFrame(mc, frame.target, now, exposureNanos, rebase) && rebase) {
                     rollingExposure.rebased(now, exposureNanos);
@@ -231,6 +348,12 @@ public class RecordingShaderManager {
                 } else {
                     rollingExposure.reset();
                 }
+            }
+            if (preparingHud) {
+                if (direct != null && !rolling) { direct.close(); direct = null; }
+                queueHudFrame(direct, direct != null && rolling ? direct.target() : recordingTarget, main, timingStart, rolling);
+                direct = null;
+                return;
             }
             long beforeSend = timingStart == 0L ? 0L : System.nanoTime();
             if (timingStart != 0L) CaptureGpuTimings.beforeSend();
@@ -249,6 +372,7 @@ public class RecordingShaderManager {
     }
 
     private static void handleCaptureFailure(Throwable t) {
+        try { cancelHudFrame(); } catch (Throwable ignored) { }
         savedAllocator = null;
         retryCaptureAfterNanos = System.nanoTime() + 1_000_000_000L;
 
@@ -536,6 +660,8 @@ public class RecordingShaderManager {
     }
 
     public static void invalidateFrameBlending() {
+        cancelHudFrame();
+        if (hudTarget != null) { hudTarget.destroyBuffers(); hudTarget = null; }
         OutputMotionBlur.invalidate();
         clearTemporalResources();
     }
@@ -575,6 +701,8 @@ public class RecordingShaderManager {
     }
 
     public static void pauseOutput() {
+        try { cancelHudFrame(); }
+        catch (Throwable failure) { handleCaptureFailure(failure); }
         OutputMotionBlur.pause();
         CaptureTimings.reset();
         savedAllocator = null;
@@ -620,6 +748,7 @@ public class RecordingShaderManager {
             return;
         }
 
+        cancelHudFrame();
         SpoutFrameSender.shutdown();
         CaptureTimings.reset();
         savedAllocator = null;
@@ -646,6 +775,12 @@ public class RecordingShaderManager {
     }
 
     private static void discardRecordingStateWithoutRenderCleanup() {
+        hudPending = false;
+        hudDirect = null;
+        hudColor = null;
+        hudGameTarget = null;
+        hudTarget = null;
+        hudAllocator = null;
         OutputMotionBlur.discard();
         OutputMotionBlur.camera.reset();
         savedAllocator = null;

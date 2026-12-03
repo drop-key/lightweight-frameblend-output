@@ -41,6 +41,9 @@ public class OutputMotionBlurGpuTest {
         RenderTarget main = null, output = null;
         try {
             device = backend.createDevice(window, (id, type) -> {
+                if (id.getPath().equals("test/hud")) return type == ShaderType.VERTEX
+                        ? "#version 450\nlayout(location=0) in vec3 Position; layout(location=1) in vec4 Color; layout(location=0) out vec4 vertexColor; void main(){gl_Position=vec4(Position,1);vertexColor=Color;}"
+                        : "#version 450\nlayout(location=0) in vec4 vertexColor;layout(location=0) out vec4 color;void main(){color=vertexColor;}";
                 if (type == ShaderType.VERTEX) return "#version 450\nlayout(location=0) out vec2 texCoord; void main(){vec2 p=vec2((gl_VertexIndex<<1)&2,gl_VertexIndex&2);texCoord=p;gl_Position=vec4(p*2-1,0,1);}";
                 try { return Files.readString(Path.of("src/main/resources/assets/frameblendoutput/shaders/" + id.getPath() + ".fsh")); }
                 catch (Exception e) { throw new RuntimeException(e); }
@@ -100,9 +103,11 @@ public class OutputMotionBlurGpuTest {
             cfg.motionBlurStrength = 1;
             OutputMotionBlur.renderVelocity(main, output, cfg);
             assertArrayEquals(original, read(output, device));
+            HudReplayGpuAssertions.verify(main, output, device, cfg);
         } finally {
             if (device != null) {
                 OutputMotionBlur.invalidate(); OutputMotionBlur.pause();
+                RollingExposureRenderer.invalidate();
                 if (main != null) main.destroyBuffers();
                 if (output != null) output.destroyBuffers();
                 RenderSystem.shutdownRenderer();
@@ -111,7 +116,7 @@ public class OutputMotionBlurGpuTest {
         }
     }
 
-    private static byte[] read(RenderTarget target, GpuDevice device) throws Exception {
+    static byte[] read(RenderTarget target, GpuDevice device) throws Exception {
         var buffer = device.createBuffer(() -> "OBS effect pixel verification", GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_MAP_READ, target.width*target.height*4L);
         device.createCommandEncoder().copyTextureToBuffer(target.getColorTexture(), buffer, 0, () -> {}, 0);
         device.createCommandEncoder().submit();

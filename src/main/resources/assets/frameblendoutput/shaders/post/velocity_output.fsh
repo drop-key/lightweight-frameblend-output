@@ -76,18 +76,19 @@ void main() {
     dilatedDepth = nearerDepth(dilatedDepth, texelFetch(MainDepthSampler, clamp(texel + ivec2( 0,  1), ivec2(0), maximum), 0).x);
     dilatedDepth = nearerDepth(dilatedDepth, texelFetch(MainDepthSampler, clamp(texel + ivec2( 0, -1), ivec2(0), maximum), 0).x);
 
-    vec2 velocity = clampLength(texCoord - reproject(vec3(texCoord, dilatedDepth)).xy);
+    vec2 velocity = texCoord - reproject(vec3(texCoord, dilatedDepth)).xy;
 
     if (blendFactor <= 0.0 || dot(velocity, velocity) < 1e-14) {
         color = texture(MainSampler, texCoord);
         return;
     }
-    float speed = length(velocity);
-    int baseSamples = clamp(int(ceil(speed * float(sampleCount))), 4, sampleCount);
     bool isWeighted = blurProfile == 1;
-    int samples = isWeighted ? clamp(int(ceil(float(baseSamples) * 1.35)), 6, max(6, int(ceil(float(sampleCount) * 1.35)))) : baseSamples;
-
-    vec2 step = blendFactor * velocity * (isWeighted ? 3.64 * 0.96 : 1.0) / float(samples);
+    // Sample the final exposure footprint, not the unscaled single-frame
+    // velocity. Clamp after FPS/kernel scaling to avoid screen-wide spikes.
+    vec2 trail = clampLength(blendFactor * velocity * (isWeighted ? 3.64 * 0.96 : 1.0));
+    float pixelSpan = length(trail * view_res);
+    int samples = max(isWeighted ? 6 : 4, int(ceil(pixelSpan * (isWeighted ? 1.35 : 1.0))));
+    vec2 step = trail / float(samples);
     float centerOffset = -float(samples) * 0.5;
     vec2 seed = texCoord * view_res;
     vec3 sum = vec3(0.0);

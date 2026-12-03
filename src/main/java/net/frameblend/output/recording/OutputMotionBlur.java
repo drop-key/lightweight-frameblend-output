@@ -91,7 +91,7 @@ final class OutputMotionBlur {
             var b = Std140Builder.intoBuffer(mapped.data());
             b.putMat4f(camera.inverseViewProjection).putMat4f(camera.previousViewProjection);
             b.putVec3(camera.dx, camera.dy, camera.dz).putVec2(source.width, source.height);
-            b.putFloat(BlurMath.velocityStrength(config, camera.frameSeconds));
+            b.putFloat(BlurMath.velocityStrength(config, camera.frameSeconds, camera.renderFrameSeconds));
             b.putInt(BlurMath.velocitySamples(config, camera.frameSeconds)).putInt(config.blurProfile.ordinal());
             b.putInt(net.frameblend.output.util.IrisCompat.getDepthConvention()).putFloat(0).putFloat(0);
             params = mapped.slice();

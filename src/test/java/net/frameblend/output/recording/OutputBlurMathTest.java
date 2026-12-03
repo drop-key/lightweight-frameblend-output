@@ -7,6 +7,26 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class OutputBlurMathTest {
+    @Test public void stableMotionSurvivesUnevenFramesAndRepeatedPosesThenStops() {
+        CameraMotion motion = new CameraMotion();
+        Object world = new Object();
+        Matrix4f identity = new Matrix4f();
+        long start = 1_000_000_000L;
+        for (long step : new long[]{0, 200_000, 1_000_000, 1_200_000, 2_000_000, 3_900_000, 4_000_000, 8_000_000}) {
+            motion.capture(world, start + step, identity, identity, step * 1.0e-9, 0, 0);
+            if (step > 0) {
+                assertTrue(motion.moving);
+                assertEquals(1.0, motion.dx / motion.frameSeconds, 0.00001);
+            }
+        }
+        motion.capture(world, start + 8_500_000, identity, identity, .008, 0, 0);
+        assertTrue("An unchanged extraction pose must not flash to zero blur", motion.moving);
+        motion.capture(world, start + 16_000_000, identity, identity, .008, 0, 0);
+        motion.capture(world, start + 17_000_000, identity, identity, .008, 0, 0);
+        assertFalse("Stopped camera motion must settle within the short history window", motion.moving);
+        var cfg = new ConfigEntries(); cfg.blurAlgorithm = ConfigEntries.BlurAlgorithm.HYBRID_BLENDING;
+        assertEquals(0.0625, BlurMath.velocityStrength(cfg, .008, .0005), 1.0e-7);
+    }
     @Test public void exposureScalesWithStrengthAndOutputFps() {
         assertEquals(16_666_667L, BlurMath.exposureNanos(60, 1));
         assertEquals(33_333_333L, BlurMath.exposureNanos(60, 2));
@@ -18,6 +38,10 @@ public class OutputBlurMathTest {
         assertEquals(1, BlurMath.velocityStrength(cfg, 1.0 / 2000), 0);
         cfg.blurAlgorithm = ConfigEntries.BlurAlgorithm.HYBRID_BLENDING;
         assertEquals(1, BlurMath.velocityStrength(cfg, 1.0 / 2000), 0);
+        assertEquals(1.0 / 2.4, BlurMath.velocityStrength(cfg, .04), 0.00001);
+        cfg.blurAlgorithm = ConfigEntries.BlurAlgorithm.VELOCITY_BASED;
+        cfg.refreshRateScaling = true;
+        assertEquals(1.0 / 2.4, BlurMath.velocityStrength(cfg, .04), 0.00001);
         assertEquals(1 - Math.pow(0.5, 7.0 / 3), BlurMath.accumulationFactor(1, true), 1.0e-7);
         assertEquals(1 - Math.pow(0.5, 5.0 / 3), BlurMath.accumulationFactor(1, false), 1.0e-7);
     }
