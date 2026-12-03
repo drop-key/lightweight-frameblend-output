@@ -2,7 +2,7 @@
 
 Lightweight Frameblend Output combines your recorded Minecraft frames into a smooth motion blur, which is sent through Spout2 to OBS. The motion blur is visible in streams/recordings, while keeping the game unaffected.
 
-It is a modified fork of [Natural Motion Blur](https://modrinth.com/mod/natural-motion-blur), focused on optimized OBS output. Version 1.1 also restores the other blur algorithms as OBS-only effects. The in-game view remains unaffected.
+It is a modified fork of [Natural Motion Blur](https://modrinth.com/mod/natural-motion-blur), focused on optimized OBS output. Velocity and Hybrid are available as OBS-only effects. The in-game view remains unaffected.
 
 Gripes I had with the original mod, were the immense performance trade-offs of using the OBS Output and the fact that you had to manually enable the Spout Output every time you restarted the game.
 
@@ -19,26 +19,24 @@ Open `/frameblend` or `/fbo`, then select the **Motion blur** tab. Click **Blur 
 | Frame blending | Time-weighted exposure using every captured frame; the default mode. |
 | Velocity | Camera and depth-based blur, with uniform or weighted sampling. |
 | Hybrid | Velocity fills the gaps between source frames, followed by optimized frame blending. |
-| Accumulation max | Fading bright trails using the maximum of the current and previous image. |
-| Accumulation mix | Smooth, gamma-correct blending with the previous accumulated image. |
 
 Strength ranges from 0 (clear output) to 2, with 1 as the default. Frame blending and Hybrid use `strength / Output FPS` as their exposure. Velocity's optional FPS scaling matches its exposure to Output FPS. The velocity profile applies to Velocity and Hybrid. Each preference has its own Reset button; old output FPS and startup preferences are preserved.
 
-All modes process the OBS feed only. Velocity and Hybrid process the completed world and hand image before the GUI pass, using a pooled world-depth snapshot. Minecraft's prepared HUD draws are then replayed sharply over the OBS image with their original transparency, text rendering, item rendering, and inverted crosshair blending. HUD pixels are never sampled into the world blur or Hybrid history. Frame blending and accumulation continue to process complete frames. None of these effects render motion blur into Minecraft's framebuffer.
+All modes process the OBS feed only. Velocity and Hybrid use the original mod's velocity shaders, separate first-person world/camera passes, full-velocity third-person/riding path, per-frame camera matrices, original tap counts, jitter, and uniform/weighted profiles. The original deferred pre-entity shader keeps foreground entities out of the first pass using before/after depth snapshots. This allows the passes to run on the OBS target without changing Minecraft's framebuffer. FPS scaling uses Output FPS as the exposure reference.
 
-Version 1.1.1 also stabilizes velocity with a short camera-motion history (up to 8 ms, shortened at higher output FPS), samples according to the final blur length in pixels, and bounds the final exposure vector after FPS/profile scaling. This avoids alternating zero/spiking blur with repeated camera poses and undersampling long trails at high game FPS. Hybrid still fills only the interval between consecutive game frames. The camera history affects the OBS blur calculation only; it does not smooth the game's camera controls.
+Minecraft's prepared HUD draws are replayed sharply over the OBS image with their original transparency, text rendering, item rendering, and inverted crosshair blending. HUD pixels are never sampled into the world blur or Hybrid history. Hand protection and safe infinite-sky reprojection are retained.
 
-Sky reprojection stays in homogeneous coordinates so an infinite far plane cannot cause division by zero or invalid blur samples.
+Version 1.1.2 removes both accumulation modes and the custom camera-history smoothing, pixel-based tap calculation, and exposure-vector clamp introduced in 1.1.1. Saved accumulation configurations migrate to Frame blending while retaining other preferences.
 
-The new modes use cached GPU pipelines and host-written transient uniforms. Velocity combines camera matrices on the CPU, reducing its parameter block from 304 to 176 bytes and its per-pixel reprojection from four matrix multiplies to two. Accumulation writes history and output together where multiple render targets are supported. Velocity and accumulation can render into the existing direct Vulkan/DirectX output textures; Hybrid keeps the rolling frame-blend path. Unused mode textures are released when switching algorithms. These changes do not imply equal FPS across algorithms.
+Cached GPU pipelines, pooled textures, transient uniforms, background publishing, direct Vulkan/DirectX output, and Hybrid's optimized frame blending remain in place. These changes do not imply equal FPS across algorithms.
 
 ### Performance
 
-Development testing used an **RTX 4070 SUPER**, **1920×1080**, **Vulkan**, and **60 FPS OBS output**.
+Development testing used an **RTX 4070 SUPER**, **1920Ã—1080**, **Vulkan**, and **60 FPS OBS output**.
 
 | Test | [Natural Motion Blur](https://modrinth.com/mod/natural-motion-blur) | [Lightweight Frameblend Output](https://modrinth.com/mod/frameblend-output) | Approximate improvement |
 | :--- | ---: | ---: | ---: |
-| Frame-blended OBS Output | 900–1200 FPS | 1600–1700 FPS | 1.3–1.9× |
+| Frame-blended OBS Output | 900â€“1200 FPS | 1600â€“1700 FPS | 1.3â€“1.9Ã— |
 
 *About 1900-2100 FPS without OBS Output.*
 
@@ -49,10 +47,10 @@ These are historical frame-blending measurements. The restored 1.1 modes have no
 | Area | Before optimization | Optimized approach |
 | :--- | :--- | :--- |
 | Frame blending | Repeatedly blend the full frame history | Update a rolling average |
-| Average-buffer bandwidth | 16 bytes per pixel | 12 bytes per pixel — 25% less |
+| Average-buffer bandwidth | 16 bytes per pixel | 12 bytes per pixel â€” 25% less |
 | Output copies | Separate copy into the shared image | Render directly into shared images during normal gameplay |
 | Publishing | Sender work could stall rendering | Background publishing with nonblocking completion checks |
-| Vulkan transport | Vulkan → OpenGL → DirectX | Vulkan → DirectX on compatible systems |
+| Vulkan transport | Vulkan â†’ OpenGL â†’ DirectX | Vulkan â†’ DirectX on compatible systems |
 
 ## Requirements and setup
 

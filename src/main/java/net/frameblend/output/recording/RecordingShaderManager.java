@@ -178,21 +178,27 @@ public class RecordingShaderManager {
     public static void captureCamera(Object world, org.joml.Matrix4fc view, org.joml.Matrix4fc projection,
                                      double x, double y, double z) {
         if (lastAlgorithm != ConfigManager.getConfig().blurAlgorithm) OutputMotionBlur.camera.reset();
-        ConfigEntries config = ConfigManager.getConfig();
-        OutputMotionBlur.camera.samplingWindowNanos = Math.min(8_000_000L,
-                Math.max(1_000_000L, BlurMath.exposureNanos(config.recordingOverlayTargetFPS, config.motionBlurStrength) / 2));
         OutputMotionBlur.beginFrame();
         OutputMotionBlur.camera.capture(world, System.nanoTime(), view, projection, x, y, z);
     }
 
     public static void captureSceneDepth() {
+        captureSceneDepth(false, false);
+    }
+
+    public static void capturePreEntityDepth(boolean singleBlur) {
+        captureSceneDepth(true, singleBlur);
+    }
+
+    private static void captureSceneDepth(boolean beforeEntities, boolean singleBlur) {
         ConfigEntries config = ConfigManager.getConfig();
         if (!config.recordingOverlayEnabled || !config.usesVelocityBlur() || config.motionBlurStrength == 0 || resourceReloadActive) return;
         try {
             RenderTarget main = ClientRenderTargets.getMain(Minecraft.getInstance());
             if (main.width <= 0 || main.height <= 0) return;
             ensureTargets(main.width, main.height);
-            OutputMotionBlur.captureDepth(main);
+            if (beforeEntities) OutputMotionBlur.capturePreDepth(main, singleBlur);
+            else OutputMotionBlur.captureDepth(main);
         } catch (Throwable failure) { handleCaptureFailure(failure); }
     }
 
@@ -298,8 +304,7 @@ public class RecordingShaderManager {
                 if (!getCursorState(mc, w, h).visible) direct = SpoutFrameSender.beginDirectFrame(w, h);
                 RenderTarget output = direct != null ? direct.target() : recordingTarget;
                 if (cfg.motionBlurStrength == 0) OutputMotionBlur.copy(main, output);
-                else if (cfg.blurAlgorithm == ConfigEntries.BlurAlgorithm.VELOCITY_BASED) OutputMotionBlur.renderVelocity(main, output, cfg);
-                else OutputMotionBlur.renderAccumulation(main, output, cfg);
+                else OutputMotionBlur.renderVelocity(main, output, cfg);
                 if (direct == null && !preparingHud) applyCursorOverlay(output, mc, w, h);
                 if (preparingHud) {
                     queueHudFrame(direct, output, main, timingStart, false);

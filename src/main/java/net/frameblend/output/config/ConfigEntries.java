@@ -8,7 +8,7 @@ public class ConfigEntries {
 
     public enum BlurAlgorithm {
         FRAME_BLENDING("Frame blending"), VELOCITY_BASED("Velocity"),
-        HYBRID_BLENDING("Hybrid"), ACCUMULATION_MAX("Accumulation max"), ACCUMULATION_MIX("Accumulation mix");
+        HYBRID_BLENDING("Hybrid");
         public final String label;
         BlurAlgorithm(String label) { this.label = label; }
     }

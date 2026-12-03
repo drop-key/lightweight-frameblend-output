@@ -52,28 +52,13 @@ public class OutputMotionBlurGpuTest {
             main = new TextureTarget("Unchanged game view", 32, 32, true, GpuFormat.RGBA8_UNORM);
             output = new TextureTarget("OBS only", 32, 32, false, GpuFormat.RGBA8_UNORM);
             ConfigEntries cfg = new ConfigEntries();
-            for (var mode : new ConfigEntries.BlurAlgorithm[]{ConfigEntries.BlurAlgorithm.ACCUMULATION_MAX, ConfigEntries.BlurAlgorithm.ACCUMULATION_MIX}) {
-                cfg.blurAlgorithm = mode;
-                OutputMotionBlur.pause();
-                device.createCommandEncoder().clearColorTexture(main.getColorTexture(), new Vector4f(1,0,0,1));
-                OutputMotionBlur.renderAccumulation(main, output, cfg);
-                assertColor(read(output, device), 255,0,0);
-                device.createCommandEncoder().clearColorTexture(main.getColorTexture(), new Vector4f(0,1,0,1));
-                OutputMotionBlur.renderAccumulation(main, output, cfg);
-                double weight = BlurMath.accumulationFactor(1, mode == ConfigEntries.BlurAlgorithm.ACCUMULATION_MAX);
-                assertColor(read(output, device), (int)Math.round(255*(mode == ConfigEntries.BlurAlgorithm.ACCUMULATION_MAX ? weight : Math.sqrt(weight))),
-                        mode == ConfigEntries.BlurAlgorithm.ACCUMULATION_MAX ? 255 : (int)Math.round(255*Math.sqrt(1-weight)), 0);
-                assertColor(read(main, device), 0,255,0);
-                OutputMotionBlur.pause();
-                OutputMotionBlur.renderAccumulation(main, output, cfg);
-                assertColor(read(output, device), 0,255,0);
-            }
             var pixels = MemoryUtil.memAlloc(32*32*4);
             try {
                 for (int y=0;y<32;y++) for (int x=0;x<32;x++) pixels.put((byte)((x/2%2)*255)).put((byte)((y/2%2)*255)).put((byte)64).put((byte)255);
                 pixels.flip(); device.createCommandEncoder().writeToTexture(main.getColorTexture(), pixels, 0,0,0,0,32,32);
             } finally { MemoryUtil.memFree(pixels); }
             device.createCommandEncoder().clearDepthTexture(main.getDepthTexture(), 0.1);
+            OutputMotionBlur.capturePreDepth(main, false);
             OutputMotionBlur.captureDepth(main);
             // The final framebuffer can have hand/HUD depth by capture time.
             device.createCommandEncoder().clearDepthTexture(main.getDepthTexture(), 0.0);
@@ -89,6 +74,12 @@ public class OutputMotionBlurGpuTest {
                 assertFalse("Velocity must affect the OBS image", Arrays.equals(original, read(output, device)));
                 assertArrayEquals("The game image must remain unchanged", original, read(main, device));
             }
+            device.createCommandEncoder().clearDepthTexture(main.getDepthTexture(), 0.1);
+            OutputMotionBlur.capturePreDepth(main, true);
+            device.createCommandEncoder().clearDepthTexture(main.getDepthTexture(), 0.0);
+            OutputMotionBlur.renderVelocity(main, output, cfg);
+            assertFalse("The original third-person/riding path must blur the OBS image", Arrays.equals(original, read(output, device)));
+            assertArrayEquals(original, read(main, device));
             device.createCommandEncoder().clearDepthTexture(main.getDepthTexture(), 1.0);
             OutputMotionBlur.renderVelocity(main, output, cfg);
             assertArrayEquals("Near-hand pixels must stay sharp", original, read(output, device));
@@ -96,6 +87,8 @@ public class OutputMotionBlurGpuTest {
             // Reverse-Z, infinite-far sky depth unprojects to world.w == 0.
             // It must retain rotation blur without NaNs/black or flat output.
             var infinite = new Matrix4f().zero().m00(1).m11(1).m23(-1).m32(.05f);
+            OutputMotionBlur.beginFrame();
+            OutputMotionBlur.capturePreDepth(main, false);
             OutputMotionBlur.captureDepth(main);
             Object skyWorld = new Object();
             OutputMotionBlur.camera.capture(skyWorld, 2_000_000_000L, new Matrix4f(), infinite,0,0,0);
@@ -118,6 +111,25 @@ public class OutputMotionBlurGpuTest {
             cfg.motionBlurStrength = 1;
             OutputMotionBlur.renderVelocity(main, output, cfg);
             assertArrayEquals(original, read(output, device));
+            // Translation belongs to the original pre-entity pass. Entities
+            // added after its depth snapshot must survive that pass sharply.
+            OutputMotionBlur.beginFrame();
+            device.createCommandEncoder().clearDepthTexture(main.getDepthTexture(), .1);
+            OutputMotionBlur.capturePreDepth(main, false);
+            device.createCommandEncoder().clearDepthTexture(main.getDepthTexture(), .2);
+            OutputMotionBlur.captureDepth(main);
+            device.createCommandEncoder().clearDepthTexture(main.getDepthTexture(), 0);
+            Object entityWorld = new Object();
+            OutputMotionBlur.camera.capture(entityWorld, 3_000_000_000L, new Matrix4f(), infinite, 0,0,0);
+            OutputMotionBlur.camera.capture(entityWorld, 3_001_000_000L, new Matrix4f(), infinite, .5,0,0);
+            OutputMotionBlur.renderVelocity(main, output, cfg);
+            assertArrayEquals("Foreground entities must bypass the original world-translation pass", original, read(output, device));
+            device.createCommandEncoder().clearDepthTexture(main.getDepthTexture(), .2);
+            OutputMotionBlur.capturePreDepth(main, false);
+            device.createCommandEncoder().clearDepthTexture(main.getDepthTexture(), 0);
+            OutputMotionBlur.renderVelocity(main, output, cfg);
+            assertFalse("World translation must blur when pre/post depth matches", Arrays.equals(original, read(output, device)));
+            assertArrayEquals(original, read(main, device));
             HudReplayGpuAssertions.verify(main, output, device, cfg);
         } finally {
             if (device != null) {

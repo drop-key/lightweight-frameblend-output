@@ -26,7 +26,7 @@ public class RecordingShaderTest {
             shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_2);
             shaderc_compile_options_set_auto_bind_uniforms(options, true);
             shaderc_compile_options_set_auto_map_locations(options, true);
-            for (String name : new String[]{"frame_blending.fsh", "frame_blending_gl.fsh", "frame_resolve.fsh", "frame_blending_direct.fsh", "frame_blending_direct_gl.fsh", "rolling_exposure.fsh", "rolling_exposure_split.fsh", "velocity_output.fsh", "accumulation_max.fsh", "accumulation_mix.fsh"}) {
+            for (String name : new String[]{"frame_blending.fsh", "frame_blending_gl.fsh", "frame_resolve.fsh", "frame_blending_direct.fsh", "frame_blending_direct_gl.fsh", "rolling_exposure.fsh", "rolling_exposure_split.fsh", "velocity_pre.fsh", "velocity_post.fsh", "velocity_f5.fsh"}) {
                 String source = Files.readString(SHADERS.resolve(name)).replace("#version 330", "#version 450");
                 long result = shaderc_compile_into_spv(compiler, source, shaderc_fragment_shader, name, "main", options);
                 try {
@@ -60,18 +60,14 @@ public class RecordingShaderTest {
             glBindVertexArray(glGenVertexArrays());
             glViewport(0, 0, W, H);
             glDisable(GL_FRAMEBUFFER_SRGB);
-            for (String name : new String[]{"velocity_output.fsh", "accumulation_max.fsh", "accumulation_mix.fsh"}) {
+            for (String name : new String[]{"velocity_pre.fsh", "velocity_post.fsh", "velocity_f5.fsh"}) {
                 String source = Files.readString(SHADERS.resolve(name));
                 int compiled = program(source);
-                String blockName = name.startsWith("velocity") ? "VelocityOutputParams" : "AccumulationUniforms";
-                int block = glGetUniformBlockIndex(compiled, blockName);
-                assertEquals(name.startsWith("velocity") ? 176 : 16, glGetActiveUniformBlocki(compiled, block, GL_UNIFORM_BLOCK_DATA_SIZE));
+                int block = glGetUniformBlockIndex(compiled, "VelocityOutputParams");
+                assertEquals(304, glGetActiveUniformBlocki(compiled, block, GL_UNIFORM_BLOCK_DATA_SIZE));
                 glDeleteProgram(compiled);
-                if (name.startsWith("accumulation")) {
-                    int copy = program(source.replace("#version 330", "#version 330\n#define COPY_OUTPUT"));
-                    glDeleteProgram(copy);
-                }
             }
+            verifyOriginalVelocityPixels();
             int resolve = program(Files.readString(SHADERS.resolve("frame_resolve.fsh")));
             for (int batchSize : new int[]{12, 24}) {
                 String shader = batchSize == 12 ? "frame_blending_gl.fsh" : "frame_blending.fsh";
@@ -157,6 +153,78 @@ public class RecordingShaderTest {
         for (int source : sources) glDeleteTextures(source);
         glDeleteTextures(read); glDeleteTextures(write); glDeleteTextures(output);
         glDeleteFramebuffers(fbo); glDeleteBuffers(ubo);
+    }
+
+    /** Compare against unmodified upstream shaders, rather than a second copy of our math. */
+    private static void verifyOriginalVelocityPixels() throws Exception {
+        int fbo = glGenFramebuffers(), ubo = glGenBuffers();
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glBindBuffer(GL_UNIFORM_BUFFER, ubo);
+        glBindBufferBase(GL_UNIFORM_BUFFER, 0, ubo);
+        ByteBuffer colors = BufferUtils.createByteBuffer(W * H * 4);
+        for (int i = 0; i < W * H; i++) colors.put((byte)(i * 47)).put((byte)(i * 19)).put((byte)(i * 113)).put((byte)255);
+        colors.flip();
+        int source = texture(GL_RGBA8, colors), target = texture(GL_RGBA8, null);
+        glBindTexture(GL_TEXTURE_2D, source);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        try {
+            for (int convention : new int[]{0, 1}) {
+                ByteBuffer before = BufferUtils.createByteBuffer(W * H * 4), after = BufferUtils.createByteBuffer(W * H * 4);
+                ByteBuffer hand = BufferUtils.createByteBuffer(W * H * 4);
+                for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+                    int depth = convention == 0 ? 51 : 204;
+                    before.put((byte)depth).put((byte)0).put((byte)0).put((byte)255);
+                    int finalDepth = x >= 3 && x <= 4 && y >= 2 && y <= 5 ? (convention == 0 ? 64 : 191) : depth;
+                    after.put((byte)finalDepth).put((byte)0).put((byte)0).put((byte)255);
+                    hand.put((byte)(convention == 0 ? 0 : 255)).put((byte)0).put((byte)0).put((byte)255);
+                }
+                before.flip(); after.flip(); hand.flip();
+                int preDepth = texture(GL_RGBA8, before), depth = texture(GL_RGBA8, after), handDepth = texture(GL_RGBA8, hand);
+                for (String name : new String[]{"velocity_pre", "velocity_post", "velocity_f5"}) {
+                    String referenceName = name.equals("velocity_pre") ? "velocity_pre_iris_deferred" : name;
+                    int original = program(Files.readString(Path.of("src/test/resources/velocity-reference/" + referenceName + ".fsh")));
+                    int restored = program(Files.readString(SHADERS.resolve(name + ".fsh")));
+                    try {
+                        for (int profile : new int[]{0, 1}) for (int depthMode : new int[]{1, 2}) {
+                            ByteBuffer params = BufferUtils.createByteBuffer(304);
+                            var view = new org.joml.Matrix4f().rotateX(.04f).rotateY(.12f);
+                            var projection = new org.joml.Matrix4f().perspective(1.2f, 1, .1f, 100);
+                            new org.joml.Matrix4f(view).invert().get(0, params);
+                            new org.joml.Matrix4f(projection).invert().get(64, params);
+                            new org.joml.Matrix4f().get(128, params); projection.get(192, params);
+                            params.position(256);
+                            params.putFloat(.03f).putFloat(.01f).putFloat(.02f).putFloat(0);
+                            params.putFloat(W).putFloat(H).putFloat(3.2f).putInt(300).putInt(profile).putInt(depthMode).putInt(convention).putInt(0);
+                            params.flip(); glBufferData(GL_UNIFORM_BUFFER, params, GL_DYNAMIC_DRAW);
+                            ByteBuffer[] images = new ByteBuffer[2];
+                            int[] programs = {original, restored};
+                            for (int i = 0; i < 2; i++) {
+                                int program = programs[i]; glUseProgram(program);
+                                String blockName = i == 1 ? "VelocityOutputParams" : name.equals("velocity_post") ? "PostRenderBlurUniforms" : "PreEntityBlurUniforms";
+                                glUniformBlockBinding(program, glGetUniformBlockIndex(program, blockName), 0);
+                                bind(program, "MainSampler", 0, source); bind(program, "MainDepthSampler", 1, depth);
+                                bind(program, "PreDepthSampler", 2, preDepth); bind(program, "HandDepthSampler", 3, handDepth);
+                                drawTo(target);
+                                images[i] = BufferUtils.createByteBuffer(W * H * 4);
+                                glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, images[i]);
+                            }
+                            // Upstream's non-deferred shaders have undefined edge texel reads.
+                            for (int y = 1; y < H - 1; y++) for (int x = 1; x < W - 1; x++) for (int c = 0; c < 4; c++) {
+                                int offset = (y * W + x) * 4 + c;
+                                assertEquals(name + ", profile=" + profile + ", depth=" + convention + ", mode=" + depthMode,
+                                        Byte.toUnsignedInt(images[0].get(offset)), Byte.toUnsignedInt(images[1].get(offset)), 1);
+                            }
+                        }
+                    } finally { glDeleteProgram(original); glDeleteProgram(restored); }
+                }
+                glDeleteTextures(preDepth); glDeleteTextures(depth); glDeleteTextures(handDepth);
+            }
+            assertEquals(GL_NO_ERROR, glGetError());
+        } finally {
+            glDeleteTextures(source); glDeleteTextures(target);
+            glDeleteBuffers(ubo); glDeleteFramebuffers(fbo);
+        }
     }
 
     private static int value(int sample, int pixel, int channel) { return (sample * 37 + pixel * 19 + channel * 71) & 255; }

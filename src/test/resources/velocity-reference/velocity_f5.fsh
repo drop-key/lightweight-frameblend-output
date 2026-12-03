@@ -2,16 +2,18 @@
 
 uniform sampler2D MainSampler;
 uniform sampler2D MainDepthSampler;
-uniform sampler2D HandDepthSampler;
 
-layout(std140) uniform VelocityOutputParams {
-    mat4 inverseViewProjection;
-    mat4 previousViewProjection;
+layout(std140) uniform PreEntityBlurUniforms {
+    mat4 mvInverse;
+    mat4 projInverse;
+    mat4 prevModelView;
+    mat4 prevProjection;
     vec3 cameraDelta;
     vec2 view_res;
     float blendFactor;
     int   sampleCount;
     int   blurProfile;
+    int   useDepth;
     int   depthConvention; // 0 = vanilla 26.2 (0..1 reversed-Z), 1 = Iris shader-pack (-1..1 standard depth)
 };
 
@@ -36,13 +38,9 @@ bool shouldProtectHand(float depth) {
 
 vec3 reproject(vec3 screenPos) {
     vec3 ndc      = vec3(screenPos.xy * 2.0 - 1.0, depthToNdc(screenPos.z));
-    vec4 world = inverseViewProjection * vec4(ndc, 1.0);
-    // Keep homogeneous coordinates: world.w can be zero for sky pixels with
-    // an infinite far plane. Translation then vanishes naturally, with no
-    // division by zero or NaN texture coordinates.
-    world.xyz += cameraDelta * world.w;
-    vec4 prevClip = previousViewProjection * world;
-    if (prevClip.w <= 1e-6) return screenPos;
+    vec4 viewPos  = projInverse * vec4(ndc, 1.0);
+    vec3 worldPos = (mvInverse * vec4(viewPos.xyz / viewPos.w, 1.0)).xyz + cameraDelta;
+    vec4 prevClip = prevProjection * (prevModelView * vec4(worldPos, 1.0));
     return vec3((prevClip.xy / prevClip.w) * 0.5 + 0.5, prevClip.z / prevClip.w);
 }
 
@@ -62,37 +60,30 @@ float blackmanSincWeight(float u) {
 }
 
 void main() {
-    ivec2 maximum = textureSize(MainDepthSampler, 0) - ivec2(1);
-    ivec2 texel = clamp(ivec2(gl_FragCoord.xy), ivec2(0), maximum);
+    ivec2 texel = ivec2(gl_FragCoord.xy);
     float depth = texelFetch(MainDepthSampler, texel, 0).x;
 
-    // Preserve the original near-hand protection.
-    float handDepth = texelFetch(HandDepthSampler, texel, 0).x;
-    if (shouldProtectHand(depth) || shouldProtectHand(handDepth)) {
+    // Iris Hand Fix
+    if (shouldProtectHand(depth)) {
         color = texture(MainSampler, texCoord);
         return;
     }
 
     // Depth blend inconsistency fix
     float dilatedDepth = depth;
-    dilatedDepth = nearerDepth(dilatedDepth, texelFetch(MainDepthSampler, clamp(texel + ivec2( 1,  0), ivec2(0), maximum), 0).x);
-    dilatedDepth = nearerDepth(dilatedDepth, texelFetch(MainDepthSampler, clamp(texel + ivec2(-1,  0), ivec2(0), maximum), 0).x);
-    dilatedDepth = nearerDepth(dilatedDepth, texelFetch(MainDepthSampler, clamp(texel + ivec2( 0,  1), ivec2(0), maximum), 0).x);
-    dilatedDepth = nearerDepth(dilatedDepth, texelFetch(MainDepthSampler, clamp(texel + ivec2( 0, -1), ivec2(0), maximum), 0).x);
+    dilatedDepth = nearerDepth(dilatedDepth, texelFetch(MainDepthSampler, texel + ivec2( 1,  0), 0).x);
+    dilatedDepth = nearerDepth(dilatedDepth, texelFetch(MainDepthSampler, texel + ivec2(-1,  0), 0).x);
+    dilatedDepth = nearerDepth(dilatedDepth, texelFetch(MainDepthSampler, texel + ivec2( 0,  1), 0).x);
+    dilatedDepth = nearerDepth(dilatedDepth, texelFetch(MainDepthSampler, texel + ivec2( 0, -1), 0).x);
 
-    vec2 velocity = texCoord - reproject(vec3(texCoord, dilatedDepth)).xy;
+    vec2 velocity = clampLength(texCoord - reproject(vec3(texCoord, dilatedDepth)).xy);
 
-    if (blendFactor <= 0.0 || dot(velocity, velocity) < 1e-14) {
-        color = texture(MainSampler, texCoord);
-        return;
-    }
+    float speed = length(velocity);
+    int baseSamples = clamp(int(ceil(speed * float(sampleCount))), 4, sampleCount);
     bool isWeighted = blurProfile == 1;
-    // Sample the final exposure footprint, not the unscaled single-frame
-    // velocity. Clamp after FPS/kernel scaling to avoid screen-wide spikes.
-    vec2 trail = clampLength(blendFactor * velocity * (isWeighted ? 3.64 * 0.96 : 1.0));
-    float pixelSpan = length(trail * view_res);
-    int samples = max(isWeighted ? 6 : 4, int(ceil(pixelSpan * (isWeighted ? 1.35 : 1.0))));
-    vec2 step = trail / float(samples);
+    int samples = isWeighted ? clamp(int(ceil(float(baseSamples) * 1.35)), 6, max(6, int(ceil(float(sampleCount) * 1.35)))) : baseSamples;
+
+    vec2 step = blendFactor * velocity * (isWeighted ? 3.64 * 0.96 : 1.0) / float(samples);
     float centerOffset = -float(samples) * 0.5;
     vec2 seed = texCoord * view_res;
     vec3 sum = vec3(0.0);

@@ -36,6 +36,17 @@ public class MixinLevelRenderer {
         }
     }
 
+    @Inject(method = "lambda$addMainPass$0", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher$PreparedFrame;executeSolid()V"), require = 0)
+    private void fbo$beforeSolidFeatures(CallbackInfo ci) {
+        var config = ConfigManager.getConfig();
+        if (!config.recordingOverlayEnabled || !config.usesVelocityBlur() || config.motionBlurStrength == 0) return;
+        var client = net.minecraft.client.Minecraft.getInstance();
+        boolean singleBlur = client.options.getCameraType() != net.minecraft.client.CameraType.FIRST_PERSON
+                || client.player != null && client.player.isPassenger();
+        RecordingShaderManager.capturePreEntityDepth(singleBlur);
+    }
+
     @Inject(method = "render", at = @At("TAIL"))
     private void fbo$captureWorldDepth(GraphicsResourceAllocator resourceAllocator, DeltaTracker deltaTracker,
             boolean renderOutline, CameraRenderState cameraState, Matrix4fc modelViewMatrix,

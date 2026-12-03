@@ -23,6 +23,22 @@ public class ConfigCodecTest {
         }
     }
 
+    @Test public void removedModesMigrateToFrameBlendingAndPreservePreferences() {
+        for (String removed : new String[]{"ACCUMULATION_MAX", "ACCUMULATION_MIX"}) {
+            var loaded = ConfigCodec.read("{\"recordingOverlayTargetFPS\":120,\"enableOnStartup\":true,\"blurAlgorithm\":\"" + removed + "\",\"blurProfile\":\"WEIGHTED\",\"motionBlurStrength\":1.5,\"refreshRateScaling\":false}");
+            assertEquals(ConfigEntries.BlurAlgorithm.FRAME_BLENDING, loaded.config().blurAlgorithm);
+            assertEquals(120, loaded.config().recordingOverlayTargetFPS);
+            assertTrue(loaded.config().enableOnStartup);
+            assertEquals(1.5f, loaded.config().motionBlurStrength, 0);
+            assertEquals(ConfigEntries.BlurProfile.WEIGHTED, loaded.config().blurProfile);
+            assertFalse(loaded.config().refreshRateScaling);
+            assertTrue(loaded.rewrite());
+            assertTrue(loaded.errors().isEmpty());
+            assertFalse(ConfigCodec.write(loaded.config()).contains(removed));
+        }
+        assertEquals(3, ConfigEntries.BlurAlgorithm.values().length);
+    }
+
     @Test public void invalidBlurSettingsDoNotEraseValidOutputPreferences() {
         var loaded = ConfigCodec.read("{\"recordingOverlayTargetFPS\":144,\"enableOnStartup\":true,\"blurAlgorithm\":\"unknown\",\"blurProfile\":null,\"motionBlurStrength\":\"NaN\",\"refreshRateScaling\":\"true\"}");
         assertEquals(4, loaded.errors().size());

@@ -45,7 +45,12 @@ final class ConfigCodec {
             }
         }
         if (json.has("blurAlgorithm")) {
-            try { config.blurAlgorithm = ConfigEntries.BlurAlgorithm.valueOf(json.get("blurAlgorithm").getAsString()); }
+            try {
+                String mode = json.get("blurAlgorithm").getAsString();
+                // Removed modes migrate without erasing the other preferences.
+                if (mode.equals("ACCUMULATION_MAX") || mode.equals("ACCUMULATION_MIX")) rewrite = true;
+                else config.blurAlgorithm = ConfigEntries.BlurAlgorithm.valueOf(mode);
+            }
             catch (RuntimeException invalid) { errors.add("Frameblend Output: invalid blur mode was reset to frame blending."); rewrite = true; }
         }
         if (json.has("blurProfile")) {

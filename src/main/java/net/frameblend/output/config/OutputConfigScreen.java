@@ -79,7 +79,7 @@ final class OutputConfigScreen extends Screen {
             var modes = ConfigEntries.BlurAlgorithm.values();
             mode = modes[(mode.ordinal() + 1) % modes.length]; b.setMessage(Component.literal(mode.label));
         }));
-        algorithm.setTooltip(Tooltip.create(Component.literal("Click to choose frame blending, velocity, hybrid, accumulation max, or accumulation mix. Only OBS is affected.")));
+        algorithm.setTooltip(Tooltip.create(Component.literal("Click to choose frame blending, velocity, or hybrid. Only OBS is affected.")));
         var amount = addRenderableWidget(new SettingSlider(controlsX, y(1), controlsWidth, true));
         var kernel = addRenderableWidget(new FlatButton(controlsX, y(2), controlsWidth, profileLabel(), "Velocity profile", b -> {
             profile = profile == ConfigEntries.BlurProfile.UNIFORM ? ConfigEntries.BlurProfile.WEIGHTED : ConfigEntries.BlurProfile.UNIFORM;

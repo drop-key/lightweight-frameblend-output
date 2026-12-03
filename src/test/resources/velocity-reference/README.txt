@@ -1,0 +1,1 @@
+Unmodified upstream velocity shaders from ItsPasi/natural-motionblur-fabric, commit d73e6de, branch 26.2. Used only as independent GPU comparison fixtures. See the repository LICENSE and NOTICE for upstream licensing and attribution.
