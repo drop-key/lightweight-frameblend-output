@@ -29,6 +29,7 @@ public class MixinLevelRenderer {
             if (config.usesVelocityBlur() && config.motionBlurStrength > 0) {
                 fbo$view.set(modelViewMatrix);
                 fbo$projection.set(cameraState.projectionMatrix);
+                RecordingShaderManager.copyWorldProjection(fbo$projection);
                 net.frameblend.output.util.IrisCompat.copyGbufferMatrices(fbo$view, fbo$projection);
                 RecordingShaderManager.captureCamera(net.minecraft.client.Minecraft.getInstance().level,
                         fbo$view, fbo$projection, cameraState.pos.x(), cameraState.pos.y(), cameraState.pos.z());

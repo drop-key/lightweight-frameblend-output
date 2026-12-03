@@ -49,6 +49,7 @@ public class RecordingShaderManager {
     }
 
     private static GraphicsResourceAllocator savedAllocator = null;
+    private static final RenderedCameraFrame cameraFrame = new RenderedCameraFrame();
 
     private static RenderTarget recordingTarget = null;
     private static RenderTarget sumReadTarget = null;
@@ -175,11 +176,24 @@ public class RecordingShaderManager {
         if (direct != null) direct.close();
     }
 
+    public static void markCameraSample() {
+        ConfigEntries config = ConfigManager.getConfig();
+        if (config.recordingOverlayEnabled && config.usesVelocityBlur() && config.motionBlurStrength > 0) cameraFrame.sampled(System.nanoTime());
+    }
+
+    public static void beginWorldProjection() { cameraFrame.beginWorld(); }
+    public static void captureWorldProjection(org.joml.Matrix4fc projection) {
+        ConfigEntries config = ConfigManager.getConfig();
+        if (config.recordingOverlayEnabled && config.usesVelocityBlur() && config.motionBlurStrength > 0) cameraFrame.projection(projection);
+    }
+    public static void copyWorldProjection(org.joml.Matrix4f destination) { cameraFrame.copyProjection(destination); }
+
     public static void captureCamera(Object world, org.joml.Matrix4fc view, org.joml.Matrix4fc projection,
                                      double x, double y, double z) {
         if (lastAlgorithm != ConfigManager.getConfig().blurAlgorithm) OutputMotionBlur.camera.reset();
+        OutputMotionBlur.camera.motionWindowNanos = Math.round(1_000_000_000.0 / ConfigManager.getConfig().recordingOverlayTargetFPS);
         OutputMotionBlur.beginFrame();
-        OutputMotionBlur.camera.capture(world, System.nanoTime(), view, projection, x, y, z);
+        OutputMotionBlur.camera.capture(world, cameraFrame.consumeSampleTime(System.nanoTime()), view, projection, x, y, z);
     }
 
     public static void captureSceneDepth() {
@@ -400,6 +414,7 @@ public class RecordingShaderManager {
 
     private static void captureMenuFrameAndPresent(Minecraft mc, RenderTarget main, int w, int h) {
         OutputMotionBlur.pause();
+        cameraFrame.reset();
         ensureTargets(w, h);
         frameHistory.reset();
         rollingExposure.reset();
@@ -709,6 +724,7 @@ public class RecordingShaderManager {
         try { cancelHudFrame(); }
         catch (Throwable failure) { handleCaptureFailure(failure); }
         OutputMotionBlur.pause();
+        cameraFrame.reset();
         CaptureTimings.reset();
         savedAllocator = null;
         retryCaptureAfterNanos = 0L;
@@ -787,6 +803,7 @@ public class RecordingShaderManager {
         hudTarget = null;
         hudAllocator = null;
         OutputMotionBlur.discard();
+        cameraFrame.reset();
         OutputMotionBlur.camera.reset();
         savedAllocator = null;
         recordingTarget = null;
