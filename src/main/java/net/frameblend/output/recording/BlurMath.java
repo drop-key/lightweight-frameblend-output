@@ -1,29 +1,8 @@
 package net.frameblend.output.recording;
 
-import net.frameblend.output.config.ConfigEntries;
-
-/** Exposure math is independent of the transport and never caps temporal samples. */
 final class BlurMath {
     private BlurMath() {}
-
     static long exposureNanos(int outputFps, float strength) {
         return Math.max(1L, Math.round(1_000_000_000.0 * strength / outputFps));
     }
-
-    static float velocityStrength(ConfigEntries config, double frameSeconds) {
-        double ratio = Math.max(1.0, 1.0 / (frameSeconds * config.recordingOverlayTargetFPS));
-        if (config.blurAlgorithm == ConfigEntries.BlurAlgorithm.HYBRID_BLENDING) {
-            // Every source frame is retained, so the original filler needs no
-            // compensation for omitted history samples.
-            return (float)Math.min(1.0, config.motionBlurStrength * ratio);
-        }
-        return (float)(config.motionBlurStrength * (config.refreshRateScaling ? ratio : 1.0));
-    }
-
-    static int velocitySamples(ConfigEntries config, double frameSeconds) {
-        double ratio = config.blurAlgorithm == ConfigEntries.BlurAlgorithm.VELOCITY_BASED && config.refreshRateScaling
-                ? Math.max(1.0, 1.0 / (frameSeconds * config.recordingOverlayTargetFPS)) : 1.0;
-        return (int)Math.clamp(100.0 * ratio, 100.0, Integer.MAX_VALUE / 2.0);
-    }
-
 }

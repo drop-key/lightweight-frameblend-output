@@ -26,7 +26,7 @@ public class RecordingShaderTest {
             shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_2);
             shaderc_compile_options_set_auto_bind_uniforms(options, true);
             shaderc_compile_options_set_auto_map_locations(options, true);
-            for (String name : new String[]{"frame_blending.fsh", "frame_blending_gl.fsh", "frame_resolve.fsh", "frame_blending_direct.fsh", "frame_blending_direct_gl.fsh", "rolling_exposure.fsh", "rolling_exposure_split.fsh", "velocity_pre.fsh", "velocity_post.fsh", "velocity_f5.fsh"}) {
+            for (String name : new String[]{"frame_blending.fsh", "frame_blending_gl.fsh", "frame_resolve.fsh", "frame_blending_direct.fsh", "frame_blending_direct_gl.fsh", "rolling_exposure.fsh", "rolling_exposure_split.fsh", "velocity_pre.fsh", "velocity_post.fsh", "velocity_f5.fsh", "velocity_pre_iris_deferred.fsh"}) {
                 String source = Files.readString(SHADERS.resolve(name)).replace("#version 330", "#version 450");
                 long result = shaderc_compile_into_spv(compiler, source, shaderc_fragment_shader, name, "main", options);
                 try {
@@ -60,10 +60,10 @@ public class RecordingShaderTest {
             glBindVertexArray(glGenVertexArrays());
             glViewport(0, 0, W, H);
             glDisable(GL_FRAMEBUFFER_SRGB);
-            for (String name : new String[]{"velocity_pre.fsh", "velocity_post.fsh", "velocity_f5.fsh"}) {
+            for (String name : new String[]{"velocity_pre.fsh", "velocity_post.fsh", "velocity_f5.fsh", "velocity_pre_iris_deferred.fsh"}) {
                 String source = Files.readString(SHADERS.resolve(name));
                 int compiled = program(source);
-                int block = glGetUniformBlockIndex(compiled, "VelocityOutputParams");
+                int block = glGetUniformBlockIndex(compiled, name.equals("velocity_post.fsh") ? "PostRenderBlurUniforms" : "PreEntityBlurUniforms");
                 assertEquals(304, glGetActiveUniformBlocki(compiled, block, GL_UNIFORM_BLOCK_DATA_SIZE));
                 glDeleteProgram(compiled);
             }
@@ -181,8 +181,8 @@ public class RecordingShaderTest {
                 }
                 before.flip(); after.flip(); hand.flip();
                 int preDepth = texture(GL_RGBA8, before), depth = texture(GL_RGBA8, after), handDepth = texture(GL_RGBA8, hand);
-                for (String name : new String[]{"velocity_pre", "velocity_post", "velocity_f5"}) {
-                    String referenceName = name.equals("velocity_pre") ? "velocity_pre_iris_deferred" : name;
+                for (String name : new String[]{"velocity_pre", "velocity_post", "velocity_f5", "velocity_pre_iris_deferred"}) {
+                    String referenceName = name;
                     int original = program(Files.readString(Path.of("src/test/resources/velocity-reference/" + referenceName + ".fsh")));
                     int restored = program(Files.readString(SHADERS.resolve(name + ".fsh")));
                     try {
@@ -201,7 +201,7 @@ public class RecordingShaderTest {
                             int[] programs = {original, restored};
                             for (int i = 0; i < 2; i++) {
                                 int program = programs[i]; glUseProgram(program);
-                                String blockName = i == 1 ? "VelocityOutputParams" : name.equals("velocity_post") ? "PostRenderBlurUniforms" : "PreEntityBlurUniforms";
+                                String blockName = name.equals("velocity_post") ? "PostRenderBlurUniforms" : "PreEntityBlurUniforms";
                                 glUniformBlockBinding(program, glGetUniformBlockIndex(program, blockName), 0);
                                 bind(program, "MainSampler", 0, source); bind(program, "MainDepthSampler", 1, depth);
                                 bind(program, "PreDepthSampler", 2, preDepth); bind(program, "HandDepthSampler", 3, handDepth);

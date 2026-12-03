@@ -12,25 +12,23 @@ The menu screen was overhauled and a setting was added to have the Spout2 Output
 
 ### OBS blur modes
 
-Open `/frameblend` or `/fbo`, then select the **Motion blur** tab. Click **Blur mode** to cycle between:
+Open `/frameblend` or `/fbo`, then select the **Motion blur** tab.
 
 | Mode | Effect |
 | :--- | :--- |
-| Frame blending | Time-weighted exposure using every captured frame; the default mode. |
-| Velocity | Camera and depth-based blur, with uniform or weighted sampling. |
-| Hybrid | Velocity fills the gaps between source frames, followed by optimized frame blending. |
+| Frame blending | Optimized time-weighted exposure using every captured frame; the default mode. |
+| Velocity | Original velocity passes, followed by frame blending for OBS, as in the upstream recording path. |
+| Hybrid | Original hybrid velocity filler, followed by optimized frame blending. |
 
-Strength ranges from 0 (clear output) to 2, with 1 as the default. Frame blending and Hybrid use `strength / Output FPS` as their exposure. Velocity's optional FPS scaling matches its exposure to Output FPS. The velocity profile applies to Velocity and Hybrid. Each preference has its own Reset button; old output FPS and startup preferences are preserved.
+Velocity uses the upstream shaders and JSON post chains without changes beyond the asset namespace. Camera matrices, per-frame timing, uniform/weighted profiles, sample counts, and display-refresh FPS scaling follow the original implementation. The first-person pre pass runs before solid entities; the post pass runs at the end of world rendering before the hand. Third-person/riding uses the original single pre-entity pass. Iris uses the original deferred pre-entity path.
 
-All modes process the OBS feed only. Velocity and Hybrid use the original mod's velocity shaders, separate first-person world/camera passes, full-velocity third-person/riding path, rendered camera matrices, original tap counts, jitter, and uniform/weighted profiles. The original deferred pre-entity shader keeps foreground entities out of the first pass using before/after depth snapshots. This allows the passes to run on the OBS target without changing Minecraft's framebuffer. FPS scaling uses Output FPS as the exposure reference.
+Velocity and Hybrid render a separate OBS world view so these original passes can run at their original locations while the game stays sharp. Hands, screen effects, post effects, outlines, and the HUD are rendered over the appropriate view. This extra world render can increase the cost of Velocity and Hybrid. Frame blending keeps its existing optimized capture path.
 
-Minecraft's prepared HUD draws are replayed sharply over the OBS image with their original transparency, text rendering, item rendering, and inverted crosshair blending. HUD pixels are never sampled into the world blur or Hybrid history. Hand protection and safe infinite-sky reprojection are retained.
+The original OBS recording path frame-blends completed source frames even when Velocity is selected. This output blending is preserved using the optimized rolling exposure and a fixed `1 / Output FPS` recording window for Velocity and Hybrid. Frame blending mode uses `strength / Output FPS`. Strength 0 gives clear output. The original velocity scaling uses the display refresh rate; Output FPS controls the recording exposure.
 
-Saved accumulation configurations migrate to Frame blending while retaining other preferences.
+There is no custom camera-motion filter, fitted velocity, modified projection capture, final-vector clamp, or pixel-based tap count. Accumulation modes remain removed; saved accumulation preferences migrate to Frame blending.
 
-The blur captures the actual world projection after view bobbing, damage shake, and portal effects, and timestamps camera updates before scene extraction. Motion is estimated with a time-weighted fit over one Output FPS interval, using every camera sample in that interval. This prevents repeated high-FPS input poses from alternating zero blur with amplified motion, without changing the original shader kernels or the in-game camera. World changes, large teleports, and long gaps reset the estimate; stopping settles within one output interval.
-
-Cached GPU pipelines, pooled textures, transient uniforms, background publishing, direct Vulkan/DirectX output, and Hybrid's optimized frame blending remain in place. These changes do not imply equal FPS across algorithms.
+Each setting has its own Reset button. Startup/output preferences and the optimized Spout transports are retained.
 
 ### Performance
 

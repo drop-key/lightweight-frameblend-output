@@ -89,7 +89,7 @@ final class OutputConfigScreen extends Screen {
         var scale = addRenderableWidget(new FlatButton(controlsX, y(3), controlsWidth, status(scaling), "FPS scaling", b -> {
             scaling = !scaling; b.setMessage(status(scaling));
         }));
-        scale.setTooltip(Tooltip.create(Component.literal("Scale Velocity exposure to the OBS output FPS instead of the game frame duration. Hybrid fills gaps between frames automatically.")));
+        scale.setTooltip(Tooltip.create(Component.literal("Use the original velocity FPS scaling relative to your display refresh rate. OBS output is frame-blended to Output FPS.")));
         addResetButton(0, "Blur mode", () -> { mode = defaults.blurAlgorithm; algorithm.setMessage(Component.literal(mode.label)); });
         addResetButton(1, "Strength", amount::resetToDefault);
         addResetButton(2, "Velocity profile", () -> { profile = defaults.blurProfile; kernel.setMessage(profileLabel()); });
@@ -166,7 +166,7 @@ final class OutputConfigScreen extends Screen {
             super(x, y, width, 20, Component.empty(), amount ? strength / 2.0 : (fps - 24) / 216.0);
             this.amount = amount;
             updateMessage();
-            setTooltip(Tooltip.create(Component.literal(amount ? "Blur strength from 0 to 2. At 1, temporal exposure is 1 / Output FPS."
+            setTooltip(Tooltip.create(Component.literal(amount ? "Blur strength from 0 to 2. Frame blending changes exposure; Velocity and Hybrid use the original velocity strength."
                     : "Match OBS recording FPS. This changes blur exposure, not your game FPS.")));
         }
         @Override protected void updateMessage() {

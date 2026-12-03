@@ -20,7 +20,7 @@ import static org.junit.Assert.*;
 /** Replays Minecraft's actual prepared draw-range method on a physical GPU. */
 final class HudReplayGpuAssertions {
     @SuppressWarnings("unchecked")
-    static void verify(RenderTarget main, RenderTarget output, GpuDevice device, ConfigEntries cfg) throws Exception {
+    static void verify(RenderTarget main, RenderTarget output, GpuDevice device, ConfigEntries cfg, OriginalVelocityGpuHarness harness) throws Exception {
         var owned = new ArrayList<RenderTarget>();
         var gui = new GuiRenderer(null, null, List.of());
         var hud = new HudOutputTarget(32, 32, main.getDepthTexture().getFormat());
@@ -47,14 +47,10 @@ final class HudReplayGpuAssertions {
             for (var mode : new ConfigEntries.BlurAlgorithm[]{ConfigEntries.BlurAlgorithm.VELOCITY_BASED, ConfigEntries.BlurAlgorithm.HYBRID_BLENDING}) {
                 cfg.blurAlgorithm = mode; cfg.motionBlurStrength = 1; cfg.blurProfile = ConfigEntries.BlurProfile.UNIFORM;
                 OutputMotionBlur.copy(clean, main);
-                OutputMotionBlur.camera.reset();
-                Object world = new Object();
-                var projection = new Matrix4f().perspective(1.2f,1,.1f,100);
-                OutputMotionBlur.camera.capture(world, 1_000_000_000L, new Matrix4f(), projection,0,0,0);
-                OutputMotionBlur.camera.capture(world, 1_001_000_000L, new Matrix4f().rotateY(.1f), projection,0,0,0);
-                if (mode == ConfigEntries.BlurAlgorithm.VELOCITY_BASED) OutputMotionBlur.renderVelocity(main, output, cfg);
+                if (mode == ConfigEntries.BlurAlgorithm.VELOCITY_BASED) harness.render(main, output, cfg, false);
                 else {
-                    RenderTarget source = OutputMotionBlur.hybridSource(main, cfg);
+                    RenderTarget source = target(owned,"Original hybrid velocity",GpuFormat.RGBA8_UNORM,true);
+                    harness.render(main,source,cfg,false);
                     var history = new ExposureFrameHistory<RenderTarget>();
                     var old = history.capture(100,100, () -> target(owned,"Old world",GpuFormat.RGBA8_UNORM,false),true).target;
                     var newest = history.capture(110,100, () -> target(owned,"World history",GpuFormat.RGBA8_UNORM,false),true).target;

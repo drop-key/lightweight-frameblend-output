@@ -49,7 +49,6 @@ public class RecordingShaderManager {
     }
 
     private static GraphicsResourceAllocator savedAllocator = null;
-    private static final RenderedCameraFrame cameraFrame = new RenderedCameraFrame();
 
     private static RenderTarget recordingTarget = null;
     private static RenderTarget sumReadTarget = null;
@@ -176,45 +175,12 @@ public class RecordingShaderManager {
         if (direct != null) direct.close();
     }
 
-    public static void markCameraSample() {
-        ConfigEntries config = ConfigManager.getConfig();
-        if (config.recordingOverlayEnabled && config.usesVelocityBlur() && config.motionBlurStrength > 0) cameraFrame.sampled(System.nanoTime());
+    public static boolean canCaptureWorld() {
+        long now = System.nanoTime();
+        return !resourceReloadActive && now >= pauseCaptureUntilNanos && now >= retryCaptureAfterNanos;
     }
 
-    public static void beginWorldProjection() { cameraFrame.beginWorld(); }
-    public static void captureWorldProjection(org.joml.Matrix4fc projection) {
-        ConfigEntries config = ConfigManager.getConfig();
-        if (config.recordingOverlayEnabled && config.usesVelocityBlur() && config.motionBlurStrength > 0) cameraFrame.projection(projection);
-    }
-    public static void copyWorldProjection(org.joml.Matrix4f destination) { cameraFrame.copyProjection(destination); }
-
-    public static void captureCamera(Object world, org.joml.Matrix4fc view, org.joml.Matrix4fc projection,
-                                     double x, double y, double z) {
-        if (lastAlgorithm != ConfigManager.getConfig().blurAlgorithm) OutputMotionBlur.camera.reset();
-        OutputMotionBlur.camera.motionWindowNanos = Math.round(1_000_000_000.0 / ConfigManager.getConfig().recordingOverlayTargetFPS);
-        OutputMotionBlur.beginFrame();
-        OutputMotionBlur.camera.capture(world, cameraFrame.consumeSampleTime(System.nanoTime()), view, projection, x, y, z);
-    }
-
-    public static void captureSceneDepth() {
-        captureSceneDepth(false, false);
-    }
-
-    public static void capturePreEntityDepth(boolean singleBlur) {
-        captureSceneDepth(true, singleBlur);
-    }
-
-    private static void captureSceneDepth(boolean beforeEntities, boolean singleBlur) {
-        ConfigEntries config = ConfigManager.getConfig();
-        if (!config.recordingOverlayEnabled || !config.usesVelocityBlur() || config.motionBlurStrength == 0 || resourceReloadActive) return;
-        try {
-            RenderTarget main = ClientRenderTargets.getMain(Minecraft.getInstance());
-            if (main.width <= 0 || main.height <= 0) return;
-            ensureTargets(main.width, main.height);
-            if (beforeEntities) OutputMotionBlur.capturePreDepth(main, singleBlur);
-            else OutputMotionBlur.captureDepth(main);
-        } catch (Throwable failure) { handleCaptureFailure(failure); }
-    }
+    public static void prepareOutputSize(int width, int height) { ensureTargets(width, height); }
 
     public static void captureAllocator(GraphicsResourceAllocator allocator) {
         try { cancelHudFrame(); }
@@ -312,13 +278,12 @@ public class RecordingShaderManager {
                 if (!cfg.usesVelocityBlur() && hudTarget != null) { hudTarget.destroyBuffers(); hudTarget = null; }
                 lastAlgorithm = cfg.blurAlgorithm;
             }
-            boolean temporal = cfg.motionBlurStrength > 0 && (cfg.blurAlgorithm == ConfigEntries.BlurAlgorithm.FRAME_BLENDING
-                    || cfg.blurAlgorithm == ConfigEntries.BlurAlgorithm.HYBRID_BLENDING);
+            boolean temporal = cfg.motionBlurStrength > 0;
             if (!temporal) {
                 if (!getCursorState(mc, w, h).visible) direct = SpoutFrameSender.beginDirectFrame(w, h);
                 RenderTarget output = direct != null ? direct.target() : recordingTarget;
                 if (cfg.motionBlurStrength == 0) OutputMotionBlur.copy(main, output);
-                else OutputMotionBlur.renderVelocity(main, output, cfg);
+                else OutputMotionBlur.copy(OutputMotionBlur.source(main), output);
                 if (direct == null && !preparingHud) applyCursorOverlay(output, mc, w, h);
                 if (preparingHud) {
                     queueHudFrame(direct, output, main, timingStart, false);
@@ -333,11 +298,10 @@ public class RecordingShaderManager {
                 CaptureTimings.record(timingStart, beforeSend, false);
                 return;
             }
-            RenderTarget source = cfg.blurAlgorithm == ConfigEntries.BlurAlgorithm.HYBRID_BLENDING
-                    ? OutputMotionBlur.hybridSource(main, cfg) : main;
+            RenderTarget source = cfg.usesVelocityBlur() ? OutputMotionBlur.source(main) : main;
             long now = System.nanoTime();
             int targetHz = Math.max(1, cfg.recordingOverlayTargetFPS);
-            long exposureNanos = BlurMath.exposureNanos(targetHz, cfg.motionBlurStrength);
+            long exposureNanos = BlurMath.exposureNanos(targetHz, cfg.usesVelocityBlur() ? 1.0f : cfg.motionBlurStrength);
             ExposureFrameHistory.Frame<RenderTarget> frame = frameHistory.capture(now, exposureNanos,
                     RecordingShaderManager::newSourceFrameTarget, true);
             boolean cursorVisible = getCursorState(mc, w, h).visible;
@@ -414,7 +378,6 @@ public class RecordingShaderManager {
 
     private static void captureMenuFrameAndPresent(Minecraft mc, RenderTarget main, int w, int h) {
         OutputMotionBlur.pause();
-        cameraFrame.reset();
         ensureTargets(w, h);
         frameHistory.reset();
         rollingExposure.reset();
@@ -724,7 +687,6 @@ public class RecordingShaderManager {
         try { cancelHudFrame(); }
         catch (Throwable failure) { handleCaptureFailure(failure); }
         OutputMotionBlur.pause();
-        cameraFrame.reset();
         CaptureTimings.reset();
         savedAllocator = null;
         retryCaptureAfterNanos = 0L;
@@ -803,8 +765,6 @@ public class RecordingShaderManager {
         hudTarget = null;
         hudAllocator = null;
         OutputMotionBlur.discard();
-        cameraFrame.reset();
-        OutputMotionBlur.camera.reset();
         savedAllocator = null;
         recordingTarget = null;
         sumReadTarget = null;

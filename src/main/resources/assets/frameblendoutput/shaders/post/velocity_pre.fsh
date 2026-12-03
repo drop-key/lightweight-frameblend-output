@@ -2,10 +2,8 @@
 
 uniform sampler2D MainSampler;
 uniform sampler2D MainDepthSampler;
-uniform sampler2D HandDepthSampler;
-uniform sampler2D PreDepthSampler;
 
-layout(std140) uniform VelocityOutputParams {
+layout(std140) uniform PreEntityBlurUniforms {
     mat4 mvInverse;
     mat4 projInverse;
     mat4 prevModelView;
@@ -16,7 +14,7 @@ layout(std140) uniform VelocityOutputParams {
     int   sampleCount;
     int   blurProfile;
     int   useDepth;
-    int   depthConvention; // 1 = Iris shader-pack (-1..1 standard depth)
+    int   depthConvention; // 0 = vanilla 26.2 (0..1 reversed-Z)
 };
 
 in vec2 texCoord;
@@ -25,23 +23,22 @@ layout(location = 0) out vec4 color;
 float depthToNdc(float depth) {
     return depthConvention != 0 ? depth * 2.0 - 1.0 : depth;
 }
-
 float farDepthValue() {
     return depthConvention != 0 ? 1.0 : 0.0;
 }
-
 float nearerDepth(float a, float b) {
     return depthConvention != 0 ? min(a, b) : max(a, b);
+}
+
+// Hand / very-near protection.
+bool shouldProtectHand(float depth) {
+    float correctedDepth = depthConvention != 0 ? 1.0 - depth : depth;
+    return correctedDepth > 0.44;
 }
 
 vec3 reproject(vec3 screenPos) {
     vec3 ndc      = vec3(screenPos.xy * 2.0 - 1.0, depthToNdc(screenPos.z));
     vec4 viewPos  = projInverse * vec4(ndc, 1.0);
-    if (abs(viewPos.w) < 1e-8) {
-        vec4 direction = prevProjection * (prevModelView * (mvInverse * vec4(viewPos.xyz, 0.0)));
-        if (abs(direction.w) < 1e-8) return screenPos;
-        return vec3((direction.xy / direction.w) * 0.5 + 0.5, direction.z / direction.w);
-    }
     vec3 worldPos = (mvInverse * vec4(viewPos.xyz / viewPos.w, 1.0)).xyz + cameraDelta;
     vec4 prevClip = prevProjection * (prevModelView * vec4(worldPos, 1.0));
     return vec3((prevClip.xy / prevClip.w) * 0.5 + 0.5, prevClip.z / prevClip.w);
@@ -56,16 +53,6 @@ float noise(vec2 pos) {
     return fract(52.9829189 * fract(0.06711056 * pos.x + 0.00583715 * pos.y));
 }
 
-ivec2 clampTexel(ivec2 p, ivec2 size) {
-    return clamp(p, ivec2(0), size - ivec2(1));
-}
-
-bool stillPreEntitySurface(ivec2 texel) {
-    float beforeEntities = texelFetch(PreDepthSampler, texel, 0).x;
-    float afterEntities  = texelFetch(MainDepthSampler, texel, 0).x;
-    return abs(beforeEntities - afterEntities) <= 0.0000005;
-}
-
 float blackmanSincWeight(float u) {
     float z = 1.89 * u;
     float sinc = abs(z) < 0.0001 ? 1.0 : sin(3.141592653589793 * z) / (3.141592653589793 * z);
@@ -73,42 +60,29 @@ float blackmanSincWeight(float u) {
 }
 
 void main() {
-    // OBS captures after the hand pass, unlike the upstream world-only hook.
-    float handDepth = texelFetch(HandDepthSampler, ivec2(gl_FragCoord.xy), 0).x;
-    if ((depthConvention != 0 ? 1.0 - handDepth : handDepth) > 0.44) {
-        color = texture(MainSampler, texCoord);
-        return;
-    }
-    ivec2 size = textureSize(PreDepthSampler, 0);
-    ivec2 texel = clampTexel(ivec2(gl_FragCoord.xy), size);
+    ivec2 texel = ivec2(gl_FragCoord.xy);
+    float depth = texelFetch(MainDepthSampler, texel, 0).x;
 
-    if (!stillPreEntitySurface(texel)) {
+    // Iris Hand Fix
+    if (shouldProtectHand(depth)) {
         color = texture(MainSampler, texCoord);
         return;
     }
 
-    float depth = texelFetch(PreDepthSampler, texel, 0).x;
-
+    // Depth blend inconsistency fix
     float dilatedDepth = depth;
-    dilatedDepth = nearerDepth(dilatedDepth, texelFetch(PreDepthSampler, clampTexel(texel + ivec2( 1,  0), size), 0).x);
-    dilatedDepth = nearerDepth(dilatedDepth, texelFetch(PreDepthSampler, clampTexel(texel + ivec2(-1,  0), size), 0).x);
-    dilatedDepth = nearerDepth(dilatedDepth, texelFetch(PreDepthSampler, clampTexel(texel + ivec2( 0,  1), size), 0).x);
-    dilatedDepth = nearerDepth(dilatedDepth, texelFetch(PreDepthSampler, clampTexel(texel + ivec2( 0, -1), size), 0).x);
-
+    dilatedDepth = nearerDepth(dilatedDepth, texelFetch(MainDepthSampler, texel + ivec2( 1,  0), 0).x);
+    dilatedDepth = nearerDepth(dilatedDepth, texelFetch(MainDepthSampler, texel + ivec2(-1,  0), 0).x);
+    dilatedDepth = nearerDepth(dilatedDepth, texelFetch(MainDepthSampler, texel + ivec2( 0,  1), 0).x);
+    dilatedDepth = nearerDepth(dilatedDepth, texelFetch(MainDepthSampler, texel + ivec2( 0, -1), 0).x);
+    // Camera blur with depth blur cancelation
     vec2 velFull   = texCoord - reproject(vec3(texCoord, dilatedDepth)).xy;
     vec2 velCamera = texCoord - reproject(vec3(texCoord, farDepthValue())).xy;
     float camMag   = dot(velCamera, velCamera);
-
-    vec2 velocity;
-    if (useDepth == 2) {
-        velocity = clampLength(velFull);
-    } else {
-        velocity = clampLength(
-            camMag > 1e-12
-                ? velFull - velCamera * (clamp(dot(velFull, velCamera), 0.0, camMag) / camMag)
-                : velFull
-        );
-    }
+    vec2 cameraComponent = camMag > 1e-12
+        ? velCamera * (clamp(dot(velFull, velCamera), 0.0, camMag) / camMag)
+        : vec2(0.0);
+    vec2 velocity = clampLength(velFull - cameraComponent);
 
     float speed = length(velocity);
     int baseSamples = clamp(int(ceil(speed * float(sampleCount))), 4, sampleCount);
@@ -126,9 +100,6 @@ void main() {
         float jitter = noise(seed + vec2(fi, fi * 1.4));
         float offset = fi + centerOffset + jitter;
         vec2 pos = texCoord + offset * step;
-        ivec2 sampleTexel = clampTexel(ivec2(pos * view_res), size);
-        if (!stillPreEntitySurface(sampleTexel)) continue;
-
         vec3 c = texture(MainSampler, pos).rgb;
         if (isWeighted) {
             float weight = blackmanSincWeight(offset * 2.0 / float(samples));

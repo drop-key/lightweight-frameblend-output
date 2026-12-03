@@ -158,3 +158,17 @@ jar {
 		rename { "${it}_${base.archivesName.get()}" }
 	}
 }
+
+// Opt-in full Minecraft renderer regression; runs in an isolated test world.
+if (project.hasProperty('verifyOriginalScene')) {
+    fabricApi.configureTests {
+        createSourceSet = true
+        modId = 'frameblendoutput_scene_test'
+        enableGameTests = false
+        enableClientGameTests = true
+    }
+    loom.runs.named('clientGameTest') {
+        programArg '--graphicsBackend'
+        programArg 'vulkan'
+    }
+}
