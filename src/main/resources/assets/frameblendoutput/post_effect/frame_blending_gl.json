@@ -50,10 +50,6 @@
           "target": "minecraft:main"
         },
         {
-          "sampler_name": "Sample11",
-          "target": "minecraft:main"
-        },
-        {
           "sampler_name": "PreviousSum",
           "target": "minecraft:main"
         }

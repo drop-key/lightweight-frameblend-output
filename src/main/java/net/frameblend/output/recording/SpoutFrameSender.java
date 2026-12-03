@@ -25,6 +25,8 @@ public final class SpoutFrameSender {
     private static boolean warnedFailure = false;
     private static boolean warnedImageFallback = false;
     private static volatile boolean resourceReloadActive = false;
+    private static Object cachedBackendDevice;
+    private static boolean cachedOpenGlBackend;
 
     private static final ReadbackSlot[] readbackSlots = new ReadbackSlot[READBACK_RING_SIZE];
     private static int nextReadbackSlot = 0;
@@ -264,14 +266,16 @@ public final class SpoutFrameSender {
         }
     }
 
-    private static boolean isOpenGlBackend() {
+    static boolean isOpenGlBackend() {
         try {
             Object device = RenderSystem.getDevice();
+            if (device == cachedBackendDevice) return cachedOpenGlBackend;
             String name = device.getClass().getName().toLowerCase(Locale.ROOT);
             Object backend = findBackend(device);
             if (backend != null) name += " " + backend.getClass().getName().toLowerCase(Locale.ROOT);
-            if (name.contains("vulkan")) return false;
-            return name.contains("opengl") || name.contains("gl");
+            cachedOpenGlBackend = !name.contains("vulkan") && (name.contains("opengl") || name.contains("gl"));
+            cachedBackendDevice = device;
+            return cachedOpenGlBackend;
         } catch (Throwable ignored) {
             return false;
         }

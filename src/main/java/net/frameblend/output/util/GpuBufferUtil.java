@@ -3,7 +3,7 @@ package net.frameblend.output.util;
 import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.buffers.Std140Builder;
 import com.mojang.blaze3d.systems.RenderSystem;
-import org.lwjgl.system.MemoryUtil;
+import org.lwjgl.system.MemoryStack;
 
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
@@ -32,15 +32,13 @@ public final class GpuBufferUtil {
     }
 
     public static void writeStd140(GpuBuffer buffer, int sizeBytes, Consumer<Std140Builder> writer) {
-        ByteBuffer data = MemoryUtil.memCalloc(sizeBytes);
-        try {
+        try (var stack = MemoryStack.stackPush()) {
+            ByteBuffer data = stack.calloc(sizeBytes);
             Std140Builder b = Std140Builder.intoBuffer(data);
             writer.accept(b);
             data.position(0);
             data.limit(sizeBytes);
             RenderSystem.getDevice().createCommandEncoder().writeToBuffer(buffer.slice(0L, sizeBytes), data);
-        } finally {
-            MemoryUtil.memFree(data);
         }
     }
 

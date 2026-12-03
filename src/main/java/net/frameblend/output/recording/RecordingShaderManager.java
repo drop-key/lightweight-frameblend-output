@@ -30,7 +30,6 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Set;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 public class RecordingShaderManager {
@@ -38,7 +37,8 @@ public class RecordingShaderManager {
     private static final int FRAME_BLEND_UBO_SIZE = 112;
     private static final int CURSOR_UBO_SIZE = 32;
     private static final int MAX_BATCH_SAMPLES = 24;
-    private static final int GL_BATCH_LIMIT = 12;
+    // Minecraft's GL state cache has 12 units; reserve one for PreviousSum.
+    private static final int GL_BATCH_LIMIT = 11;
     private static final int UBO_RING_SIZE = 3;
 
     private static final String FRAME_BLEND_UBO = "FrameBlendParamsUniforms";
@@ -355,6 +355,7 @@ public class RecordingShaderManager {
     }
 
     private static void handleCaptureFailure(Throwable t) {
+        if (Boolean.getBoolean("frameblendoutput.debugCapture")) t.printStackTrace();
         try { cancelHudFrame(); } catch (Throwable ignored) { }
         savedAllocator = null;
         retryCaptureAfterNanos = System.nanoTime() + 1_000_000_000L;
@@ -836,32 +837,7 @@ public class RecordingShaderManager {
     }
 
     private static int activeFrameBlendBatchLimit() {
-        return isOpenGlBackend() ? GL_BATCH_LIMIT : MAX_BATCH_SAMPLES;
-    }
-
-    private static boolean isOpenGlBackend() {
-        try {
-            Object device = RenderSystem.getDevice();
-            String name = device.getClass().getName().toLowerCase(Locale.ROOT);
-            Object backend = findBackend(device);
-            if (backend != null) name += " " + backend.getClass().getName().toLowerCase(Locale.ROOT);
-            if (name.contains("vulkan")) return false;
-            return name.contains("opengl") || name.contains("gl");
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    private static Object findBackend(Object device) {
-        for (Class<?> c = device.getClass(); c != null; c = c.getSuperclass()) {
-            try {
-                Field field = c.getDeclaredField("backend");
-                field.setAccessible(true);
-                return field.get(device);
-            } catch (Throwable ignored) {
-            }
-        }
-        return null;
+        return SpoutFrameSender.isOpenGlBackend() ? GL_BATCH_LIMIT : MAX_BATCH_SAMPLES;
     }
 
     private static GpuBuffer nextRecCombineUBO() {

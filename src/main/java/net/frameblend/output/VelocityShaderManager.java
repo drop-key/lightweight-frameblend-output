@@ -21,6 +21,7 @@ import net.frameblend.output.shader.BlurStrengthCalculator;
 import net.frameblend.output.shader.CameraState;
 import net.frameblend.output.recording.OutputMotionBlur;
 import net.frameblend.output.shader.FrameTimer;
+import net.frameblend.output.shader.VelocityPassRenderer;
 import net.frameblend.output.util.ClientRenderTargets;
 import net.frameblend.output.util.GpuBufferUtil;
 import net.frameblend.output.util.IrisCompat;
@@ -73,6 +74,7 @@ public class VelocityShaderManager {
     }
     public static float getCurrentFPS() { return frameTimer.getFPS(); }
     public static void invalidate() {
+        VelocityPassRenderer.invalidate();
         preEntityUBO.reset();
         f5EntityUBO.reset();
         irisDeferredPreUBO.reset();
@@ -123,6 +125,7 @@ public class VelocityShaderManager {
         float viewH = main.height;
         int blurProfile = config.blurProfile.ordinal();
 
+        if (tryFastPass(specialSingleBlur ? "velocity_f5" : "velocity_pre", main, blur, blurProfile)) return;
         PostChain processor = specialSingleBlur ? getF5Processor(client) : getPreProcessor(client);
         ManagedUniformBuffer ubo = specialSingleBlur ? f5EntityUBO : preEntityUBO;
         if (processor != null && writeUniforms(processor, "PreEntityBlurUniforms", ubo,
@@ -245,6 +248,7 @@ public class VelocityShaderManager {
         float viewH = main.height;
         int   blurProfile = config.blurProfile.ordinal();
 
+        if (tryFastPass("velocity_post", main, blur, blurProfile)) return;
         PostChain p = getPostProcessor(client);
         if (p != null) {
             writeAndRun(p, blur.strength(), viewW, viewH, blurProfile, blur.sampleAmount(), client);
@@ -275,6 +279,26 @@ public class VelocityShaderManager {
                 fps,
                 refreshRate,
                 config.refreshRateScaling);
+    }
+
+    private static boolean tryFastPass(String name, RenderTarget target, BlurStrengthCalculator.Result blur, int profile) {
+        if (!OutputMotionBlur.optimizeReplay()) return false;
+        return VelocityPassRenderer.render(name, target, b -> writeCameraUniforms(b, blur.strength(), target.width, target.height, profile, blur.sampleAmount(), 1));
+    }
+
+    private static void writeCameraUniforms(com.mojang.blaze3d.buffers.Std140Builder b, float strength,
+            float width, float height, int profile, int samples, int depthMode) {
+        b.putMat4f(cameraState.getMvInverse());
+        b.putMat4f(cameraState.getProjInverse());
+        b.putMat4f(cameraState.getPrevModelView());
+        b.putMat4f(cameraState.getPrevProjection());
+        b.putVec3(cameraState.getDx(), cameraState.getDy(), cameraState.getDz());
+        b.putVec2(width, height);
+        b.putFloat(strength);
+        b.putInt(samples);
+        b.putInt(profile);
+        b.putInt(depthMode);
+        b.putInt(IrisCompat.getDepthConvention());
     }
 
     // Shader cache
@@ -357,17 +381,7 @@ public class VelocityShaderManager {
 
         try {
             GpuBufferUtil.writeStd140(ubo, UBO_SIZE, b -> {
-                b.putMat4f(cameraState.getMvInverse());
-                b.putMat4f(cameraState.getProjInverse());
-                b.putMat4f(cameraState.getPrevModelView());
-                b.putMat4f(cameraState.getPrevProjection());
-                b.putVec3(cameraState.getDx(), cameraState.getDy(), cameraState.getDz());
-                b.putVec2(viewW, viewH);
-                b.putFloat(blendFactor);
-                b.putInt(sampleAmount);
-                b.putInt(blurProfile);
-                b.putInt(useDepthMode);
-                b.putInt(IrisCompat.getDepthConvention());
+                writeCameraUniforms(b, blendFactor, viewW, viewH, blurProfile, sampleAmount, useDepthMode);
             });
             return true;
         } catch (RuntimeException e) {

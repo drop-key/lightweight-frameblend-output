@@ -5,7 +5,6 @@ import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.GpuDevice;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vulkan.VulkanDevice;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.frameblend.output.config.ConfigEntries;
@@ -21,6 +20,8 @@ public final class PlayerVisibilityGameTest implements FabricClientGameTest {
     @Override public void runTest(ClientGameTestContext context) {
         try (var world = context.worldBuilder().create()) {
             world.getClientLevel().waitForChunksRender();
+            ReplayParityObserver parity=context.computeOnClient(mc -> new ReplayParityObserver());
+            context.runOnClient(mc -> OutputMotionBlur.setReplayObserver(parity));
             RemotePlayer probe = context.computeOnClient(mc -> {
                 var player = new RemotePlayer(mc.level,new GameProfile(UUID.fromString("a9a93485-d33a-45b0-a64f-a122db647904"),"OBS_Probe"));
                 player.setId(5_000_001); player.setNoGravity(true);
@@ -52,7 +53,7 @@ public final class PlayerVisibilityGameTest implements FabricClientGameTest {
                     if (obsChanges < Math.max(80,gameChanges/4)) throw new AssertionError("Visible player is missing from OBS: game="+gameChanges+", OBS="+obsChanges);
                 }
             }
-            context.runOnClient(mc -> { ConfigManager.getConfig().recordingOverlayEnabled=false; RecordingShaderManager.pauseOutput(); });
+            context.runOnClient(mc -> { OutputMotionBlur.setReplayObserver(null);parity.close();ConfigManager.getConfig().recordingOverlayEnabled=false; RecordingShaderManager.pauseOutput(); });
         }
     }
     private static Images capture() {
@@ -65,10 +66,12 @@ public final class PlayerVisibilityGameTest implements FabricClientGameTest {
     private static byte[] read(RenderTarget target) throws Exception {
         var device=RenderSystem.getDevice();
         var buffer=device.createBuffer(() -> "Player visibility verification",GpuBuffer.USAGE_COPY_DST|GpuBuffer.USAGE_MAP_READ,target.width*target.height*4L);
-        device.createCommandEncoder().copyTextureToBuffer(target.getColorTexture(),buffer,0,() -> {},0);
-        device.createCommandEncoder().submit();
-        var backend=GpuDevice.class.getDeclaredField("backend");backend.setAccessible(true);
-        ((VulkanDevice)backend.get(device)).graphicsQueue().waitIdle();
+        var encoder=device.createCommandEncoder();
+        encoder.copyTextureToBuffer(target.getColorTexture(),buffer,0,()->{},0);
+        try (var fence=encoder.createFence()) {
+            encoder.submit();
+            if (!fence.awaitCompletion(5_000_000_000L)) throw new AssertionError("Image comparison GPU timeout");
+        }
         try (var mapped=buffer.map(true,false)) { byte[] result=new byte[target.width*target.height*4];mapped.data().get(result);return result; }
         finally { buffer.close(); }
     }

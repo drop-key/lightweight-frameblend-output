@@ -12,6 +12,21 @@ public final class OriginalSceneGameTest implements FabricClientGameTest {
     @Override public void runTest(ClientGameTestContext context) {
         try (var world = context.worldBuilder().create()) {
             world.getClientLevel().waitForChunksRender();
+            var origin=context.computeOnClient(mc -> mc.player.blockPosition());
+            world.getServer().runOnServer(server -> {
+                var level=server.overworld();
+                for(int x=-4;x<=4;x++) for(int z=4;z<=12;z++) {
+                    level.setBlockAndUpdate(origin.offset(x,-1,z),net.minecraft.world.level.block.Blocks.WATER.defaultBlockState());
+                }
+                level.setBlockAndUpdate(origin.offset(2,0,6),net.minecraft.world.level.block.Blocks.CHEST.defaultBlockState());
+                level.setBlockAndUpdate(origin.offset(-2,0,6),net.minecraft.world.level.block.Blocks.GLOWSTONE.defaultBlockState());
+                for(int y=0;y<3;y++) level.setBlockAndUpdate(origin.offset(0,y,8),net.minecraft.world.level.block.Blocks.GLASS.defaultBlockState());
+            });
+            context.waitTicks(2);
+            world.getClientLevel().waitForChunksRender();
+            long directPassesBefore=net.frameblend.output.shader.VelocityPassRenderer.completedPasses();
+            ReplayParityObserver parity=context.computeOnClient(mc -> new ReplayParityObserver());
+            context.runOnClient(mc -> OutputMotionBlur.setReplayObserver(parity));
             var main = context.computeOnClient(mc -> ((GameRendererAccessor)mc.gameRenderer).frameblendOutput$mainRenderTarget());
             for (var mode : new ConfigEntries.BlurAlgorithm[]{ConfigEntries.BlurAlgorithm.VELOCITY_BASED, ConfigEntries.BlurAlgorithm.HYBRID_BLENDING}) {
                 for (var profile : ConfigEntries.BlurProfile.values()) {
@@ -23,8 +38,13 @@ public final class OriginalSceneGameTest implements FabricClientGameTest {
                             mc.options.setCameraType(camera);
                             RecordingShaderManager.pauseOutput();
                         });
-                        for (int i = 0; i < 8; i++) {
-                            context.runOnClient(mc -> mc.player.setYRot(mc.player.getYRot() + 3));
+                        for (int i = 0; i < 16; i++) {
+                            final int step=i;
+                            context.runOnClient(mc -> {
+                                mc.player.setYRot(mc.player.getYRot() + (step<8?3:-3));
+                                mc.player.setXRot((float)Math.sin(step*.3)*12);
+                                mc.player.setPos(mc.player.getX()+(step%2==0?.02:-.02),mc.player.getY(),mc.player.getZ());
+                            });
                             context.waitTick();
                         }
                         context.runOnClient(mc -> {
@@ -39,7 +59,8 @@ public final class OriginalSceneGameTest implements FabricClientGameTest {
                     }
                 }
             }
-            context.runOnClient(mc -> { ConfigManager.getConfig().recordingOverlayEnabled = false; RecordingShaderManager.pauseOutput(); });
+            if (!SpoutFrameSender.isOpenGlBackend() && !Boolean.getBoolean("frameblendoutput.fullReplay") && !Boolean.getBoolean("frameblendoutput.originalVelocityPasses") && net.frameblend.output.shader.VelocityPassRenderer.completedPasses() <= directPassesBefore) throw new AssertionError("Direct velocity passes were not exercised");
+            context.runOnClient(mc -> { OutputMotionBlur.setReplayObserver(null);parity.close();ConfigManager.getConfig().recordingOverlayEnabled = false; RecordingShaderManager.pauseOutput(); });
             context.waitTicks(2);
             System.out.println("[FBO TEST] Full original velocity world/hand/post/HUD rendering passed for both profiles and camera views.");
         }

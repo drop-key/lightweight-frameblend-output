@@ -20,9 +20,9 @@ Open `/frameblend` or `/fbo`, then select the **Motion blur** tab.
 | Velocity | Original velocity passes, followed by frame blending for OBS, as in the upstream recording path. |
 | Hybrid | Original hybrid velocity filler, followed by optimized frame blending. |
 
-Velocity uses the upstream shaders and JSON post chains without changes beyond the asset namespace. Camera matrices, per-frame timing, uniform/weighted profiles, sample counts, and display-refresh FPS scaling follow the original implementation. The first-person pre pass runs before solid entities; the post pass runs at the end of world rendering before the hand. Third-person/riding uses the original single pre-entity pass. Iris uses the original deferred pre-entity path.
+Velocity uses the upstream shaders and JSON post chains without changes beyond the asset namespace. On Vulkan, standard resources use a cached direct shader path with submission-owned uniforms, a reusable scratch image, and an exact image copy in place of the identity blit. OpenGL, modified resource-pack definitions, shader packs, incompatible targets, or initialization failures retain the original post-chain path. Camera matrices, per-frame timing, uniform/weighted profiles, sample counts, and display-refresh FPS scaling follow the original implementation. The first-person pre pass runs before solid entities; the post pass runs at the end of world rendering before the hand. Third-person/riding uses the original single pre-entity pass. Iris uses the original deferred pre-entity path.
 
-Velocity and Hybrid render a separate OBS world view so these original passes can run at their original locations while the game stays sharp. Hands, screen effects, post effects, outlines, and the HUD are rendered over the appropriate view. This extra world render can increase the cost of Velocity and Hybrid. Frame blending keeps its existing optimized capture path.
+Velocity and Hybrid render a separate OBS world view so these original passes can run at their original locations while the game stays sharp. Hands, screen effects, post effects, outlines, and the HUD are rendered over the appropriate view. On Vulkan, entity and block-entity draw preparation is shared between the two views, and redundant attachment initialization copies are omitted on the standard world renderer. The original blur stages and geometry draws are preserved. This extra world render can still increase the cost of Velocity and Hybrid. Frame blending keeps its existing optimized capture path.
 
 The original OBS recording path frame-blends completed source frames even when Velocity is selected. This output blending is preserved using the optimized rolling exposure and a fixed `1 / Output FPS` recording window for Velocity and Hybrid. Frame blending mode uses `strength / Output FPS`. Strength 0 gives clear output. The original velocity scaling uses the display refresh rate; Output FPS controls the recording exposure.
 
@@ -51,6 +51,10 @@ These are historical frame-blending measurements. The restored 1.1 modes have no
 | Output copies | Separate copy into the shared image | Render directly into shared images during normal gameplay |
 | Publishing | Sender work could stall rendering | Background publishing with nonblocking completion checks |
 | Vulkan transport | Vulkan → OpenGL → DirectX | Vulkan → DirectX on compatible systems |
+| Velocity / Hybrid draw preparation | Submit and prepare entity geometry for each view | Reuse the prepared draws for both views |
+| Velocity shader setup | Build a frame graph and upload a device-local uniform buffer per pass | Cached pipeline and submission-owned host-written uniforms |
+| Velocity identity blit | Fullscreen shader draw | Exact same-format GPU image copy |
+| Backend detection | Repeated reflection and string processing | Cache the result for the active graphics device |
 
 ## Requirements and setup
 

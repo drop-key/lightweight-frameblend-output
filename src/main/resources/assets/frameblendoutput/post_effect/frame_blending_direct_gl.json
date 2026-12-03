@@ -48,10 +48,6 @@
         {
           "sampler_name": "Sample10",
           "target": "minecraft:main"
-        },
-        {
-          "sampler_name": "Sample11",
-          "target": "minecraft:main"
         }
       ],
       "output": "frameblendoutput:recording_output",

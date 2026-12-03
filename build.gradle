@@ -169,6 +169,9 @@ if (project.hasProperty('verifyOriginalScene')) {
     }
     loom.runs.named('clientGameTest') {
         programArg '--graphicsBackend'
-        programArg 'vulkan'
+        programArg project.hasProperty('verifyOpenGl') ? 'opengl' : 'vulkan'
+        if (project.hasProperty('debugCapture')) vmArg '-Dframeblendoutput.debugCapture=true'
+        if (project.hasProperty('fullReplay')) vmArg '-Dframeblendoutput.fullReplay=true'
+        if (project.hasProperty('originalVelocityPasses')) vmArg '-Dframeblendoutput.originalVelocityPasses=true'
     }
 }

@@ -2,6 +2,9 @@ package net.frameblend.output.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import net.minecraft.client.renderer.SubmitNodeStorage;
+import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
 import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
 import net.minecraft.client.DeltaTracker;
@@ -36,6 +39,8 @@ public class MixinLevelRenderer {
     @Unique private final Matrix4f scratchModelView = new Matrix4f(), scratchProjection = new Matrix4f();
     @Unique private double prevCamX, prevCamY, prevCamZ;
     @Unique private boolean previousFrameReady;
+    @Unique private boolean fbo$shareFeatures;
+    @Unique private FeatureRenderDispatcher.PreparedFrame fbo$preparedFeatures;
 
     @WrapMethod(method = "render")
     private void fbo$renderViews(GraphicsResourceAllocator allocator, DeltaTracker deltaTracker,
@@ -63,14 +68,51 @@ public class MixinLevelRenderer {
             fbo$remember(modelView, camera.projectionMatrix, camera);
         }
         if (velocity) {
+            fbo$shareFeatures = OutputMotionBlur.optimizeReplay();
             fbo$worldInputs.capture(levelRenderState);
             try {
                 OutputMotionBlur.renderWorld(ClientRenderTargets.getMain(Minecraft.getInstance()), fbo$singleBlur(), () -> {
-                    if (OutputMotionBlur.isScenePass()) fbo$worldInputs.restore(levelRenderState);
+                    if (OutputMotionBlur.isScenePass() && (!fbo$shareFeatures || OutputMotionBlur.isReferencePass())) fbo$worldInputs.restore(levelRenderState);
                     original.call(allocator, deltaTracker, outline, camera, modelView, fog, fogColor, sky);
                 });
-            } finally { fbo$worldInputs.clear(); }
+            } finally {
+                try { if (fbo$preparedFeatures != null) fbo$preparedFeatures.close(); }
+                finally {
+                    fbo$preparedFeatures = null;
+                    fbo$shareFeatures = false;
+                    fbo$worldInputs.clear();
+                }
+            }
         } else original.call(allocator, deltaTracker, outline, camera, modelView, fog, fogColor, sky);
+    }
+
+    // A verification frame adds a third view. Keep terrain uploads outside the
+    // two compared views so asynchronous chunk builds cannot change their inputs.
+    // Normal gameplay retains the original terrain maintenance schedule.
+    @Inject(method="render",at=@At(value="INVOKE",target="Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher$PreparedFrame;close()V",shift=At.Shift.AFTER),cancellable=true)
+    private void fbo$freezeTerrainDuringComparison(CallbackInfo ci) {
+        if (OutputMotionBlur.validatingReplay() && OutputMotionBlur.isScenePass()) ci.cancel();
+    }
+
+    @Inject(method = "submitFeatures", at = @At("HEAD"), cancellable = true)
+    private void fbo$reuseSubmittedFeatures(CallbackInfo ci) {
+        if (fbo$shareFeatures && OutputMotionBlur.isScenePass() && !OutputMotionBlur.isReferencePass() && fbo$preparedFeatures != null) ci.cancel();
+    }
+
+    @WrapOperation(method="render",at=@At(value="INVOKE",target="Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher;prepareFrame(Lnet/minecraft/client/renderer/SubmitNodeStorage;)Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher$PreparedFrame;"))
+    private FeatureRenderDispatcher.PreparedFrame fbo$prepareFeaturesOnce(FeatureRenderDispatcher dispatcher, SubmitNodeStorage storage,
+            Operation<FeatureRenderDispatcher.PreparedFrame> original) {
+        if (fbo$shareFeatures && OutputMotionBlur.isScenePass() && !OutputMotionBlur.isReferencePass() && fbo$preparedFeatures != null) return fbo$preparedFeatures;
+        var frame = original.call(dispatcher, storage);
+        if (fbo$shareFeatures && !OutputMotionBlur.isScenePass()) fbo$preparedFeatures = frame;
+        return frame;
+    }
+
+    @WrapOperation(method="render",at=@At(value="INVOKE",target="Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher$PreparedFrame;close()V"))
+    private void fbo$releaseFeaturesAfterBothViews(FeatureRenderDispatcher.PreparedFrame frame,Operation<Void> original) {
+        if (fbo$shareFeatures && !OutputMotionBlur.isScenePass() && frame == fbo$preparedFeatures) return;
+        original.call(frame);
+        if (frame == fbo$preparedFeatures) fbo$preparedFeatures = null;
     }
 
     @Unique private void fbo$remember(Matrix4fc view, Matrix4fc projection, CameraRenderState camera) {

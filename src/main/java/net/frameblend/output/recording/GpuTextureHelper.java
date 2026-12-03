@@ -1,11 +1,9 @@
 package net.frameblend.output.recording;
 
-import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.textures.GpuTexture;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.Locale;
 
 // Extracts the raw OpenGL texture integer ID from a GpuTexture.
 public class GpuTextureHelper {
@@ -17,7 +15,7 @@ public class GpuTextureHelper {
     private static boolean warnedBackend = false;
 
     public static int getGlId(GpuTexture texture) {
-        if (!isOpenGlBackend()) {
+        if (!SpoutFrameSender.isOpenGlBackend()) {
             if (!warnedBackend) {
                 warnedBackend = true;
                 System.err.println("[FBO] Raw GL Spout texture output is only available on the OpenGL renderer.");
@@ -37,31 +35,6 @@ public class GpuTextureHelper {
         return 0;
     }
 
-
-    private static boolean isOpenGlBackend() {
-        try {
-            Object device = RenderSystem.getDevice();
-            String name = device.getClass().getName().toLowerCase(Locale.ROOT);
-            Object backend = findBackend(device);
-            if (backend != null) name += " " + backend.getClass().getName().toLowerCase(Locale.ROOT);
-            if (name.contains("vulkan")) return false;
-            return name.contains("opengl") || name.contains("gl");
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    private static Object findBackend(Object device) {
-        for (Class<?> c = device.getClass(); c != null; c = c.getSuperclass()) {
-            try {
-                Field field = c.getDeclaredField("backend");
-                field.setAccessible(true);
-                return field.get(device);
-            } catch (Throwable ignored) {
-            }
-        }
-        return null;
-    }
 
     private static void resolve(GpuTexture texture) {
         resolved = true;

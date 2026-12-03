@@ -9,8 +9,22 @@ import net.minecraft.client.Minecraft;
 
 /** Destination routing for the unmodified upstream velocity passes. */
 public final class OutputMotionBlur {
-    private static RenderTarget scene;
-    private static boolean ready, scenePass, preEntityReached;
+    private static RenderTarget scene, referenceScene;
+    private static boolean ready, scenePass, preEntityReached, referencePass;
+    private static ReplayObserver observer;
+    public interface ReplayObserver {
+        void before(boolean reference);
+        void after(boolean reference);
+        void compare(RenderTarget actual, RenderTarget expected);
+    }
+    public static void setReplayObserver(ReplayObserver value) { observer = value; }
+    public static boolean validatingReplay() { return observer != null; }
+    public static boolean isReferencePass() { return referencePass; }
+    public static boolean optimizeReplay() {
+        return !referencePass && !SpoutFrameSender.isOpenGlBackend()
+                && !Boolean.getBoolean("frameblendoutput.fullReplay")
+                && !net.frameblend.output.util.IrisCompat.isShaderPackInUse();
+    }
 
     public static void startFrame() { ready = false; }
     public static boolean isScenePass() { return scenePass; }
@@ -26,10 +40,16 @@ public final class OutputMotionBlur {
                 if (scene != null) scene.destroyBuffers();
                 scene = new TextureTarget("Frameblend Output / original velocity view", main.width, main.height, true, main.getColorTexture().getFormat());
             }
-            // Both views start with the same attachments. The normal view never
-            // runs a velocity pass; the OBS view runs the original world renderer.
-            copy(main, scene);
-            scene.copyDepthFrom(main);
+            // Vanilla clears both attachments at the start of each world view.
+            // Preserve the initial image for shader packs, whose render stages may differ.
+            if (!optimizeReplay()) { copy(main, scene); scene.copyDepthFrom(main); }
+            if (observer != null) {
+                if (referenceScene == null || referenceScene.width != main.width || referenceScene.height != main.height) {
+                    if (referenceScene != null) referenceScene.destroyBuffers();
+                    referenceScene = new TextureTarget("Frameblend Output / reference verification",main.width,main.height,true,main.getColorTexture().getFormat());
+                }
+                copy(main,referenceScene); referenceScene.copyDepthFrom(main);
+            }
         } catch (Throwable failure) {
             RecordingShaderManager.hudReplayFailed(failure);
             render.run();
@@ -39,15 +59,30 @@ public final class OutputMotionBlur {
         try {
             preEntityReached = false;
             inScene(() -> {
+                if (observer != null) observer.before(false);
                 render.run();
                 if (!preEntityReached) throw new IllegalStateException("Original velocity pre-entity hook was not reached");
                 VelocityShaderManager.applyDeferredIrisPreEntityVelocityOnly(singleBlur);
                 if (!singleBlur) VelocityShaderManager.applyPostRenderVelocityOnly();
+                if (observer != null) observer.after(false);
             });
             ready = true;
         } catch (Throwable failure) {
             ready = false;
             RecordingShaderManager.hudReplayFailed(failure);
+        }
+        if (ready && observer != null) {
+            referencePass = true;
+            try {
+                inTarget(referenceScene, () -> {
+                    observer.before(true);
+                    render.run();
+                    VelocityShaderManager.applyDeferredIrisPreEntityVelocityOnly(singleBlur);
+                    if (!singleBlur) VelocityShaderManager.applyPostRenderVelocityOnly();
+                    observer.after(true);
+                });
+                observer.compare(scene,referenceScene);
+            } finally { referencePass = false; }
         }
     }
 
@@ -70,11 +105,12 @@ public final class OutputMotionBlur {
         catch (Throwable failure) { ready = false; RecordingShaderManager.hudReplayFailed(failure); }
     }
 
-    private static void inScene(Runnable render) {
+    private static void inScene(Runnable render) { inTarget(scene,render); }
+    private static void inTarget(RenderTarget target, Runnable render) {
         var renderer = (GameRendererAccessor)Minecraft.getInstance().gameRenderer;
         RenderTarget original = renderer.frameblendOutput$mainRenderTarget();
         boolean wasScenePass = scenePass;
-        renderer.frameblendOutput$setMainRenderTarget(scene);
+        renderer.frameblendOutput$setMainRenderTarget(target);
         scenePass = true;
         try { render.run(); }
         finally {
@@ -94,8 +130,9 @@ public final class OutputMotionBlur {
     static void pause() { ready = false; VelocityShaderManager.clearFrameAllocator(); }
     static void invalidate() {
         if (scene != null) scene.destroyBuffers();
+        if (referenceScene != null) referenceScene.destroyBuffers();
         VelocityShaderManager.invalidate();
         discard();
     }
-    static void discard() { scene = null; ready = false; scenePass = false; }
+    static void discard() { scene = referenceScene = null; ready = false; scenePass = false; }
 }

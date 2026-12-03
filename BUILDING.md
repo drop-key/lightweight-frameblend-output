@@ -77,5 +77,20 @@ binaries. For additional checks on a physical GPU, run:
 ./gradlew.bat test -PverifyRecordingGpu verifySpoutTransport -PbenchmarkVulkanRecording -PverifyDirectX --no-daemon
 ```
 
+The full Minecraft renderer regression uses an isolated test world. It compares
+optimized and original OBS world images byte for byte in the same frame, exercises
+visible remote players, water, glass, a chest, camera movement, both profiles,
+and first/third-person views. Asynchronous terrain uploads are held outside the
+two compared views. Run separately for each renderer:
+
+```powershell
+./gradlew.bat runClientGameTest -PverifyOriginalScene --no-daemon
+./gradlew.bat runClientGameTest -PverifyOriginalScene -PverifyOpenGl --no-daemon
+```
+
+Add `-PfullReplay -PoriginalVelocityPasses` to run the original-path control.
+GPU query timings describe only the compared OBS world pass in the isolated
+scene; they are not whole-game FPS benchmarks.
+
 The Java package, mod ID, settings schema and public Spout sender name are
 unchanged by the release-build automation.

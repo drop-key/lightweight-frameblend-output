@@ -69,8 +69,8 @@ public class RecordingShaderTest {
             }
             verifyOriginalVelocityPixels();
             int resolve = program(Files.readString(SHADERS.resolve("frame_resolve.fsh")));
-            for (int batchSize : new int[]{12, 24}) {
-                String shader = batchSize == 12 ? "frame_blending_gl.fsh" : "frame_blending.fsh";
+            for (int batchSize : new int[]{11, 24}) {
+                String shader = batchSize == 11 ? "frame_blending_gl.fsh" : "frame_blending.fsh";
                 int blend = program(Files.readString(SHADERS.resolve(shader)));
                 int block = glGetUniformBlockIndex(blend, "FrameBlendParamsUniforms");
                 assertTrue(block != GL_INVALID_INDEX);
@@ -80,7 +80,7 @@ public class RecordingShaderTest {
                     verifyPixels(blend, resolve, batchSize, samples, false);
                 }
                 glDeleteProgram(blend);
-                int direct = program(Files.readString(SHADERS.resolve(batchSize == 12
+                int direct = program(Files.readString(SHADERS.resolve(batchSize == 11
                         ? "frame_blending_direct_gl.fsh" : "frame_blending_direct.fsh")));
                 glUniformBlockBinding(direct, glGetUniformBlockIndex(direct, "FrameBlendParamsUniforms"), 0);
                 for (int samples : new int[]{1, batchSize - 1, batchSize}) {
