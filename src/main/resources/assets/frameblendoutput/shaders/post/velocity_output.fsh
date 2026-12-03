@@ -37,8 +37,12 @@ bool shouldProtectHand(float depth) {
 vec3 reproject(vec3 screenPos) {
     vec3 ndc      = vec3(screenPos.xy * 2.0 - 1.0, depthToNdc(screenPos.z));
     vec4 world = inverseViewProjection * vec4(ndc, 1.0);
-    vec3 worldPos = world.xyz / world.w + cameraDelta;
-    vec4 prevClip = previousViewProjection * vec4(worldPos, 1.0);
+    // Keep homogeneous coordinates: world.w can be zero for sky pixels with
+    // an infinite far plane. Translation then vanishes naturally, with no
+    // division by zero or NaN texture coordinates.
+    world.xyz += cameraDelta * world.w;
+    vec4 prevClip = previousViewProjection * world;
+    if (prevClip.w <= 1e-6) return screenPos;
     return vec3((prevClip.xy / prevClip.w) * 0.5 + 0.5, prevClip.z / prevClip.w);
 }
 

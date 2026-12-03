@@ -93,6 +93,21 @@ public class OutputMotionBlurGpuTest {
             OutputMotionBlur.renderVelocity(main, output, cfg);
             assertArrayEquals("Near-hand pixels must stay sharp", original, read(output, device));
             device.createCommandEncoder().clearDepthTexture(main.getDepthTexture(), 0.0);
+            // Reverse-Z, infinite-far sky depth unprojects to world.w == 0.
+            // It must retain rotation blur without NaNs/black or flat output.
+            var infinite = new Matrix4f().zero().m00(1).m11(1).m23(-1).m32(.05f);
+            OutputMotionBlur.captureDepth(main);
+            Object skyWorld = new Object();
+            OutputMotionBlur.camera.capture(skyWorld, 2_000_000_000L, new Matrix4f(), infinite,0,0,0);
+            OutputMotionBlur.camera.capture(skyWorld, 2_001_000_000L, new Matrix4f().rotateY(.1f), infinite,0,0,0);
+            OutputMotionBlur.renderVelocity(main, output, cfg);
+            byte[] sky = read(output,device);
+            int minimum = 255, maximum = 0;
+            for (int i=0;i<sky.length;i+=4) {
+                assertEquals("Sky must not become black/invalid",64,Byte.toUnsignedInt(sky[i+2]),1);
+                minimum=Math.min(minimum,Byte.toUnsignedInt(sky[i])); maximum=Math.max(maximum,Byte.toUnsignedInt(sky[i]));
+            }
+            assertTrue("Sky reprojection must retain spatial detail", maximum-minimum>4);
             cfg.blurAlgorithm = ConfigEntries.BlurAlgorithm.HYBRID_BLENDING;
             assertNotNull(OutputMotionBlur.hybridSource(main, cfg));
             assertArrayEquals(original, read(main, device));

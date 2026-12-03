@@ -28,6 +28,8 @@ All modes process the OBS feed only. Velocity and Hybrid process the completed w
 
 Version 1.1.1 also stabilizes velocity with a short camera-motion history (up to 8 ms, shortened at higher output FPS), samples according to the final blur length in pixels, and bounds the final exposure vector after FPS/profile scaling. This avoids alternating zero/spiking blur with repeated camera poses and undersampling long trails at high game FPS. Hybrid still fills only the interval between consecutive game frames. The camera history affects the OBS blur calculation only; it does not smooth the game's camera controls.
 
+Sky reprojection stays in homogeneous coordinates so an infinite far plane cannot cause division by zero or invalid blur samples.
+
 The new modes use cached GPU pipelines and host-written transient uniforms. Velocity combines camera matrices on the CPU, reducing its parameter block from 304 to 176 bytes and its per-pixel reprojection from four matrix multiplies to two. Accumulation writes history and output together where multiple render targets are supported. Velocity and accumulation can render into the existing direct Vulkan/DirectX output textures; Hybrid keeps the rolling frame-blend path. Unused mode textures are released when switching algorithms. These changes do not imply equal FPS across algorithms.
 
 ### Performance
