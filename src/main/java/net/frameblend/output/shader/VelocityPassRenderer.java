@@ -16,7 +16,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
 
-/** Executes the unchanged upstream shader without rebuilding a two-pass frame graph. */
+/** Executes original velocity kernels with cached setup and exact same-texel specializations. */
 public final class VelocityPassRenderer {
     private static final Map<String, RenderPipeline> pipelines = new HashMap<>();
     private static final Map<String, Boolean> compatibleResources = new HashMap<>();
@@ -26,7 +26,17 @@ public final class VelocityPassRenderer {
     public static long completedPasses() { return completedPasses; }
     private VelocityPassRenderer() {}
 
-    public static boolean render(String name, RenderTarget target, Consumer<Std140Builder> uniforms) {
+    public static boolean render(String name, RenderTarget target, boolean identityCandidate, Consumer<Std140Builder> uniforms) {
+        return execute(name, target, null, identityCandidate, uniforms);
+    }
+
+    public static boolean renderInto(String name, RenderTarget source, RenderTarget output, boolean identityCandidate, Consumer<Std140Builder> uniforms) {
+        if (source == output || output.width != source.width || output.height != source.height
+                || output.getColorTexture().getFormat() != GpuFormat.RGBA8_UNORM) return false;
+        return execute(name, source, output, identityCandidate, uniforms);
+    }
+
+    private static boolean execute(String name, RenderTarget target, RenderTarget output, boolean identityCandidate, Consumer<Std140Builder> uniforms) {
         if (failed || Boolean.getBoolean("frameblendoutput.originalVelocityPasses")
                 || target.getColorTexture().getFormat() != GpuFormat.RGBA8_UNORM
                 || target.getDepthTextureView() == null) return false;
@@ -35,27 +45,30 @@ public final class VelocityPassRenderer {
         if (!compatibleResources.computeIfAbsent(name, VelocityPassRenderer::checkResources)) return false;
         try {
             var device = RenderSystem.getDevice();
-            RenderPipeline pipeline = pipelines.get(name);
+            String key = name + (identityCandidate ? "_identity" : "");
+            RenderPipeline pipeline = pipelines.get(key);
             if (pipeline == null) {
-                pipeline = createPipeline(name);
+                pipeline = createPipeline(name, identityCandidate);
                 if (!device.precompilePipeline(pipeline).isValid()) throw new IllegalStateException("Velocity pipeline did not compile");
-                pipelines.put(name, pipeline);
+                pipelines.put(key, pipeline);
             }
-            if (scratch == null || scratch.width != target.width || scratch.height != target.height) {
+            if (output == null && (scratch == null || scratch.width != target.width || scratch.height != target.height)) {
                 if (scratch != null) scratch.destroyBuffers();
                 scratch = new TextureTarget("Frameblend Output / velocity scratch", target.width, target.height, false, GpuFormat.RGBA8_UNORM);
             }
+            RenderTarget destination = output != null ? output : scratch;
             var encoder = device.createCommandEncoder();
+            // GPU-local mapped staging avoids repeated shader reads from host memory.
             // A fresh slice remains owned by this submission. Never reuse it
             // across passes: another renderer mod may submit between them.
             com.mojang.blaze3d.buffers.GpuBufferSlice parameters;
-            try (var mapped = encoder.transientMemory().allocateStaging(304,
+            try (var mapped = encoder.transientMemory().allocateGpuMapped(304,
                     device.getDeviceInfo().limits().minUniformOffsetAlignment(), GpuBuffer.USAGE_UNIFORM)) {
                 uniforms.accept(Std140Builder.intoBuffer(mapped.data()));
                 parameters = mapped.slice();
             }
             var descriptor = RenderPassDescriptor.create(() -> "Frameblend Output original velocity shader")
-                    .withColorAttachment(scratch.getColorTextureView())
+                    .withColorAttachment(destination.getColorTextureView())
                     .withRenderArea(new RenderPass.RenderArea(0, 0, target.width, target.height));
             var sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
             try (var pass = encoder.createRenderPass(descriptor)) {
@@ -68,7 +81,7 @@ public final class VelocityPassRenderer {
             }
             // Same format, size and texels: replace the identity fullscreen blit
             // with a GPU image copy. Depth is never modified by either route.
-            encoder.copyTextureToTexture(scratch.getColorTexture(), target.getColorTexture(),
+            if (output == null) encoder.copyTextureToTexture(scratch.getColorTexture(), target.getColorTexture(),
                     0, 0, 0, 0, 0, target.width, target.height);
             completedPasses++;
             return true;
@@ -82,11 +95,11 @@ public final class VelocityPassRenderer {
     private static String uniformName(String name) {
         return name.equals("velocity_post") ? "PostRenderBlurUniforms" : "PreEntityBlurUniforms";
     }
-    static RenderPipeline createPipeline(String name) {
+    static RenderPipeline createPipeline(String name, boolean identityCandidate) {
         return RenderPipeline.builder(RenderPipelines.POST_PROCESSING_SNIPPET)
-                .withLocation(Identifier.fromNamespaceAndPath("frameblendoutput", "direct/" + name))
+                .withLocation(Identifier.fromNamespaceAndPath("frameblendoutput", "direct/" + name + (identityCandidate ? "_identity" : "")))
                 .withVertexShader(Identifier.withDefaultNamespace("core/screenquad"))
-                .withFragmentShader(Identifier.fromNamespaceAndPath("frameblendoutput", "post/" + name))
+                .withFragmentShader(Identifier.fromNamespaceAndPath("frameblendoutput", "post/" + name + (identityCandidate ? "_direct" : "")))
                 .withBindGroupLayout(BindGroupLayout.builder().withSampler("MainSampler").withSampler("MainDepthSampler")
                         .withUniform(uniformName(name), UniformType.UNIFORM_BUFFER).build())
                 .withColorTargetState(0, new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_ALL))
@@ -95,7 +108,7 @@ public final class VelocityPassRenderer {
     private static boolean checkResources(String name) {
         var resources = Minecraft.getInstance().getResourceManager();
         try {
-            for (String file : new String[]{"post_effect/" + name + ".json", "shaders/post/" + name + ".fsh"}) {
+            for (String file : new String[]{"post_effect/" + name + ".json", "shaders/post/" + name + ".fsh", "shaders/post/" + name + "_direct.fsh"}) {
                 String path = "assets/frameblendoutput/" + file;
                 try (var embedded = VelocityPassRenderer.class.getClassLoader().getResourceAsStream(path);
                      var active = resources.getResourceOrThrow(Identifier.fromNamespaceAndPath("frameblendoutput", file)).open()) {

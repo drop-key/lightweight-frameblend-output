@@ -42,6 +42,7 @@ public class VelocityShaderManager {
 
     private static GraphicsResourceAllocator frameAllocator = null;
     private static boolean deferredTemporalBlurApplied = false;
+    private static boolean stationaryCamera;
 
     private static PostChain cachedPreProcessor             = null;
     private static PostChain cachedF5Processor              = null;
@@ -89,6 +90,7 @@ public class VelocityShaderManager {
     public static void setFrameMotionBlur(Matrix4f modelView, Matrix4f prevModelView,
                                           Matrix4f projection, Matrix4f prevProjection,
                                           float dx, float dy, float dz) {
+        stationaryCamera = dx == 0 && dy == 0 && dz == 0 && modelView.equals(prevModelView) && projection.equals(prevProjection);
         cameraState.setFrame(modelView, prevModelView, projection, prevProjection, dx, dy, dz);
     }
 
@@ -281,9 +283,19 @@ public class VelocityShaderManager {
                 config.refreshRateScaling);
     }
 
+    /** The normal world is read-only input; only the OBS image receives the original pre pass. */
+    public static boolean prepareSceneBase(RenderTarget source, RenderTarget output, boolean singleBlur) {
+        if (frameAllocator == null || !OutputMotionBlur.optimizeReplay()) return false;
+        var config = ConfigManager.getConfig();
+        var blur = calculateVelocityBlur(config);
+        String name = singleBlur ? "velocity_f5" : "velocity_pre";
+        return VelocityPassRenderer.renderInto(name, source, output, stationaryCamera || !singleBlur,
+                b -> writeCameraUniforms(b, blur.strength(), source.width, source.height, config.blurProfile.ordinal(), blur.sampleAmount(), 1));
+    }
+
     private static boolean tryFastPass(String name, RenderTarget target, BlurStrengthCalculator.Result blur, int profile) {
         if (!OutputMotionBlur.optimizeReplay()) return false;
-        return VelocityPassRenderer.render(name, target, b -> writeCameraUniforms(b, blur.strength(), target.width, target.height, profile, blur.sampleAmount(), 1));
+        return VelocityPassRenderer.render(name, target, (stationaryCamera || name.equals("velocity_pre")), b -> writeCameraUniforms(b, blur.strength(), target.width, target.height, profile, blur.sampleAmount(), 1));
     }
 
     private static void writeCameraUniforms(com.mojang.blaze3d.buffers.Std140Builder b, float strength,

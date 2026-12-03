@@ -24,6 +24,8 @@ public final class OriginalSceneGameTest implements FabricClientGameTest {
             });
             context.waitTicks(2);
             world.getClientLevel().waitForChunksRender();
+            long preparedBasesBefore=OutputMotionBlur.preparedBases();
+            long reusedBasesBefore=OutputMotionBlur.reusedBases();
             long directPassesBefore=net.frameblend.output.shader.VelocityPassRenderer.completedPasses();
             ReplayParityObserver parity=context.computeOnClient(mc -> new ReplayParityObserver());
             context.runOnClient(mc -> OutputMotionBlur.setReplayObserver(parity));
@@ -32,6 +34,7 @@ public final class OriginalSceneGameTest implements FabricClientGameTest {
                 for (var profile : ConfigEntries.BlurProfile.values()) {
                     for (var camera : new CameraType[]{CameraType.FIRST_PERSON, CameraType.THIRD_PERSON_BACK}) {
                         context.runOnClient(mc -> {
+                            parity.label(mode+"/"+profile+"/"+camera);
                             var cfg = ConfigManager.getConfig();
                             cfg.recordingOverlayEnabled = true; cfg.motionBlurStrength = 1;
                             cfg.recordingOverlayTargetFPS = 60; cfg.blurAlgorithm = mode; cfg.blurProfile = profile;
@@ -60,6 +63,9 @@ public final class OriginalSceneGameTest implements FabricClientGameTest {
                 }
             }
             if (!SpoutFrameSender.isOpenGlBackend() && !Boolean.getBoolean("frameblendoutput.fullReplay") && !Boolean.getBoolean("frameblendoutput.originalVelocityPasses") && net.frameblend.output.shader.VelocityPassRenderer.completedPasses() <= directPassesBefore) throw new AssertionError("Direct velocity passes were not exercised");
+            if (!SpoutFrameSender.isOpenGlBackend() && !Boolean.getBoolean("frameblendoutput.fullReplay") && !Boolean.getBoolean("frameblendoutput.fullWorldBase") && OutputMotionBlur.reusedBases() <= reusedBasesBefore) throw new AssertionError("Shared world base was never exercised");
+            if (OutputMotionBlur.reusedBases()>reusedBasesBefore && OutputMotionBlur.preparedBases()<=preparedBasesBefore) throw new AssertionError("Direct pre-entity destination was not exercised");
+            System.out.println("[FBO TEST] Shared world base exercised in "+(OutputMotionBlur.reusedBases()-reusedBasesBefore)+" frames.");
             context.runOnClient(mc -> { OutputMotionBlur.setReplayObserver(null);parity.close();ConfigManager.getConfig().recordingOverlayEnabled = false; RecordingShaderManager.pauseOutput(); });
             context.waitTicks(2);
             System.out.println("[FBO TEST] Full original velocity world/hand/post/HUD rendering passed for both profiles and camera views.");

@@ -170,7 +170,9 @@ if (project.hasProperty('verifyOriginalScene')) {
     loom.runs.named('clientGameTest') {
         programArg '--graphicsBackend'
         programArg project.hasProperty('verifyOpenGl') ? 'opengl' : 'vulkan'
+        if (project.hasProperty('verify1080')) { programArg '--width'; programArg '1920'; programArg '--height'; programArg '1080' }
         if (project.hasProperty('debugCapture')) vmArg '-Dframeblendoutput.debugCapture=true'
+        if (project.hasProperty('fullWorldBase')) vmArg '-Dframeblendoutput.fullWorldBase=true'
         if (project.hasProperty('fullReplay')) vmArg '-Dframeblendoutput.fullReplay=true'
         if (project.hasProperty('originalVelocityPasses')) vmArg '-Dframeblendoutput.originalVelocityPasses=true'
     }

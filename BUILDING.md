@@ -84,12 +84,12 @@ and first/third-person views. Asynchronous terrain uploads are held outside the
 two compared views. Run separately for each renderer:
 
 ```powershell
-./gradlew.bat runClientGameTest -PverifyOriginalScene --no-daemon
+./gradlew.bat runClientGameTest -PverifyOriginalScene -Pverify1080 --no-daemon
 ./gradlew.bat runClientGameTest -PverifyOriginalScene -PverifyOpenGl --no-daemon
 ```
 
 Add `-PfullReplay -PoriginalVelocityPasses` to run the original-path control.
-GPU query timings describe only the compared OBS world pass in the isolated
+GPU query timings include the shared base preparation and the compared OBS world pass in the isolated
 scene; they are not whole-game FPS benchmarks.
 
 The Java package, mod ID, settings schema and public Spout sender name are

@@ -12,7 +12,17 @@ public final class OutputMotionBlur {
     private static RenderTarget scene, referenceScene;
     private static boolean ready, scenePass, preEntityReached, referencePass;
     private static ReplayObserver observer;
+    private static boolean captureBaseActive, baseCaptured, baseMature, basePreBlurred;
+    private static long baseEpoch;
+    public static void observeTerrainVisibility(float visibility) { if(captureBaseActive && visibility != 1.0f) baseMature=false; }
+    private static long reusedBases, preparedBases;
+    public static long preparedBases() { return preparedBases; }
+    public static long reusedBases() { return reusedBases; }
+    public static boolean reuseWorldBase() { return baseCaptured && scenePass && !referencePass; }
     public interface ReplayObserver {
+        default void startFrame() {}
+        default void beforeBaseCopy() {}
+        default void afterBaseCopy() {}
         void before(boolean reference);
         void after(boolean reference);
         void compare(RenderTarget actual, RenderTarget expected);
@@ -26,13 +36,14 @@ public final class OutputMotionBlur {
                 && !net.frameblend.output.util.IrisCompat.isShaderPackInUse();
     }
 
-    public static void startFrame() { ready = false; }
+    public static void startFrame() { ready = false; baseCaptured = false; basePreBlurred = false; captureBaseActive = false; }
     public static boolean isScenePass() { return scenePass; }
     public static boolean hasScene() { return ready && scene != null; }
     static RenderTarget source(RenderTarget sharp) { return hasScene() ? scene : sharp; }
 
     public static void renderWorld(RenderTarget main, boolean singleBlur, Runnable render) {
         ready = false;
+        if (observer != null) observer.startFrame();
         try {
             RecordingShaderManager.prepareOutputSize(main.width, main.height);
             if (scene == null || scene.width != main.width || scene.height != main.height
@@ -55,7 +66,12 @@ public final class OutputMotionBlur {
             render.run();
             return;
         }
-        render.run();
+        captureBaseActive = optimizeReplay() && !Boolean.getBoolean("frameblendoutput.fullWorldBase");
+        baseMature = true;
+        baseEpoch = TerrainRenderEpoch.epoch();
+        try { render.run(); }
+        finally { captureBaseActive = false; }
+        baseCaptured &= baseMature && baseEpoch == TerrainRenderEpoch.epoch();
         try {
             preEntityReached = false;
             inScene(() -> {
@@ -67,6 +83,7 @@ public final class OutputMotionBlur {
                 if (observer != null) observer.after(false);
             });
             ready = true;
+            if (baseCaptured) { reusedBases++; if (basePreBlurred) preparedBases++; }
         } catch (Throwable failure) {
             ready = false;
             RecordingShaderManager.hudReplayFailed(failure);
@@ -87,7 +104,21 @@ public final class OutputMotionBlur {
     }
 
     public static void beforeEntities(boolean singleBlur) {
-        if (scenePass) { preEntityReached = true; VelocityShaderManager.applyPreEntityVelocityOnly(singleBlur); }
+        if (captureBaseActive && baseMature && !scenePass && baseEpoch == TerrainRenderEpoch.epoch()) {
+            try {
+                var main = net.frameblend.output.util.ClientRenderTargets.getMain(Minecraft.getInstance());
+                if (observer != null) observer.beforeBaseCopy();
+                basePreBlurred = VelocityShaderManager.prepareSceneBase(main, scene, singleBlur);
+                if (!basePreBlurred) copy(main, scene);
+                scene.copyDepthFrom(main);
+                if (observer != null) observer.afterBaseCopy();
+                baseCaptured = true;
+            } catch (RuntimeException unavailable) { baseCaptured = false; }
+        }
+        if (scenePass) {
+            preEntityReached = true;
+            if (!reuseWorldBase() || !basePreBlurred) VelocityShaderManager.applyPreEntityVelocityOnly(singleBlur);
+        }
     }
 
     public static void renderHand(Runnable render) {
