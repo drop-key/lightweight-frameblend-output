@@ -30,6 +30,7 @@ public final class RingBufferCompatibilityProbe implements PreLaunchEntrypoint {
             for (int[] sizes : new int[][]{{3, 3}, {9, 4}, {4, 9}, {0, 0}}) {
                 verify(sizes[0], sizes[1]);
             }
+            Class.forName("net.minecraft.client.renderer.LevelRenderer", false, getClass().getClassLoader());
             System.out.println("[FBO TEST] Transformed ring cleanup: both HEAD callbacks run before buffer destruction; mismatched capacities and repeated close passed.");
             // This fixture must never launch the game or require a GPU.
             System.exit(0);

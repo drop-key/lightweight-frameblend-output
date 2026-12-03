@@ -2,7 +2,7 @@
 
 Lightweight Frameblend Output combines your recorded Minecraft frames into a smooth motion blur, which is sent through Spout2 to OBS. The motion blur is visible in streams/recordings, while keeping the game unaffected.
 
-It is a modified fork of [Natural Motion Blur](https://modrinth.com/mod/natural-motion-blur), which stripped most of the features of the original mod, only keeping the OBS Output logic using frame blend.
+It is a modified fork of [Natural Motion Blur](https://modrinth.com/mod/natural-motion-blur), focused on optimized OBS output. Version 1.1 also restores the other blur algorithms as OBS-only effects. The in-game view remains unaffected.
 
 Gripes I had with the original mod, were the immense performance trade-offs of using the OBS Output and the fact that you had to manually enable the Spout Output every time you restarted the game.
 
@@ -10,15 +10,35 @@ In comparison to the original project, this fork greatly improved the performanc
 
 The menu screen was overhauled and a setting was added to have the Spout2 Output automatically start at game launch.
 
+### OBS blur modes
+
+Open `/frameblend` or `/fbo`, then select the **Motion blur** tab. Click **Blur mode** to cycle between:
+
+| Mode | Effect |
+| :--- | :--- |
+| Frame blending | Time-weighted exposure using every captured frame; the default mode. |
+| Velocity | Camera and depth-based blur, with uniform or weighted sampling. |
+| Hybrid | Velocity fills the gaps between source frames, followed by optimized frame blending. |
+| Accumulation max | Fading bright trails using the maximum of the current and previous image. |
+| Accumulation mix | Smooth, gamma-correct blending with the previous accumulated image. |
+
+Strength ranges from 0 (clear output) to 2, with 1 as the default. Frame blending and Hybrid use `strength / Output FPS` as their exposure. Velocity's optional FPS scaling matches its exposure to Output FPS. The velocity profile applies to Velocity and Hybrid. Each preference has its own Reset button; old output FPS and startup preferences are preserved.
+
+All modes process the OBS feed only. Velocity samples the completed frame using a pooled world-depth snapshot taken before hand/HUD rendering changes depth. The completed HUD is part of the output image and may also be blurred. It does not render blur into Minecraft's framebuffer.
+
+The new modes use cached GPU pipelines and host-written transient uniforms. Velocity combines camera matrices on the CPU, reducing its parameter block from 304 to 176 bytes and its per-pixel reprojection from four matrix multiplies to two. Accumulation writes history and output together where multiple render targets are supported. Velocity and accumulation can render into the existing direct Vulkan/DirectX output textures; Hybrid keeps the rolling frame-blend path. Unused mode textures are released when switching algorithms. These changes do not imply equal FPS across algorithms.
+
 ### Performance
 
 Development testing used an **RTX 4070 SUPER**, **1920×1080**, **Vulkan**, and **60 FPS OBS output**.
 
 | Test | [Natural Motion Blur](https://modrinth.com/mod/natural-motion-blur) | [Lightweight Frameblend Output](https://modrinth.com/mod/frameblend-output) | Approximate improvement |
 | :--- | ---: | ---: | ---: |
-| OBS Output | 900–1200 FPS | 1600–1700 FPS | 1.3–1.9× |
+| Frame-blended OBS Output | 900–1200 FPS | 1600–1700 FPS | 1.3–1.9× |
 
 *About 1900-2100 FPS without OBS Output.*
+
+These are historical frame-blending measurements. The restored 1.1 modes have not been benchmarked in-game on this setup.
 
 ### Optimizations
 

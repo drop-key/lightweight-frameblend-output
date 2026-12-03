@@ -98,6 +98,9 @@ tasks.register('releaseSources', Zip) {
 
 test {
 	useJUnit()
+	// RenderSystem owns process-global GPU caches that cannot be reused across
+	// the standalone Vulkan/OpenGL device lifetimes of separate test classes.
+	if (project.hasProperty('verifyRecordingGpu')) forkEvery = 1
 	systemProperty "fbo.verifyGpu", project.hasProperty("verifyRecordingGpu")
 	systemProperty 'frameblendoutput.rgbaRolling', project.hasProperty('rgbaRolling')
 	jvmArgs "--enable-native-access=ALL-UNNAMED"

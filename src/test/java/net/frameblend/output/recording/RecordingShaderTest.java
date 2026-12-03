@@ -26,7 +26,7 @@ public class RecordingShaderTest {
             shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_2);
             shaderc_compile_options_set_auto_bind_uniforms(options, true);
             shaderc_compile_options_set_auto_map_locations(options, true);
-            for (String name : new String[]{"frame_blending.fsh", "frame_blending_gl.fsh", "frame_resolve.fsh", "frame_blending_direct.fsh", "frame_blending_direct_gl.fsh", "rolling_exposure.fsh", "rolling_exposure_split.fsh"}) {
+            for (String name : new String[]{"frame_blending.fsh", "frame_blending_gl.fsh", "frame_resolve.fsh", "frame_blending_direct.fsh", "frame_blending_direct_gl.fsh", "rolling_exposure.fsh", "rolling_exposure_split.fsh", "velocity_output.fsh", "accumulation_max.fsh", "accumulation_mix.fsh"}) {
                 String source = Files.readString(SHADERS.resolve(name)).replace("#version 330", "#version 450");
                 long result = shaderc_compile_into_spv(compiler, source, shaderc_fragment_shader, name, "main", options);
                 try {
@@ -60,6 +60,18 @@ public class RecordingShaderTest {
             glBindVertexArray(glGenVertexArrays());
             glViewport(0, 0, W, H);
             glDisable(GL_FRAMEBUFFER_SRGB);
+            for (String name : new String[]{"velocity_output.fsh", "accumulation_max.fsh", "accumulation_mix.fsh"}) {
+                String source = Files.readString(SHADERS.resolve(name));
+                int compiled = program(source);
+                String blockName = name.startsWith("velocity") ? "VelocityOutputParams" : "AccumulationUniforms";
+                int block = glGetUniformBlockIndex(compiled, blockName);
+                assertEquals(name.startsWith("velocity") ? 176 : 16, glGetActiveUniformBlocki(compiled, block, GL_UNIFORM_BLOCK_DATA_SIZE));
+                glDeleteProgram(compiled);
+                if (name.startsWith("accumulation")) {
+                    int copy = program(source.replace("#version 330", "#version 330\n#define COPY_OUTPUT"));
+                    glDeleteProgram(copy);
+                }
+            }
             int resolve = program(Files.readString(SHADERS.resolve("frame_resolve.fsh")));
             for (int batchSize : new int[]{12, 24}) {
                 String shader = batchSize == 12 ? "frame_blending_gl.fsh" : "frame_blending.fsh";

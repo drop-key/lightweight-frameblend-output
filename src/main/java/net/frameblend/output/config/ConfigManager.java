@@ -29,12 +29,25 @@ public final class ConfigManager {
     }
 
     static void applySettings(boolean enabled, int fps, boolean enableOnStartup) {
-        if (fps < 24 || fps > 240) throw new IllegalArgumentException("Output FPS must be between 24 and 240");
         ConfigEntries current = getConfig();
-        boolean resetExposure = current.recordingOverlayEnabled != enabled || current.recordingOverlayTargetFPS != fps;
+        applySettings(enabled, fps, enableOnStartup, current.blurAlgorithm, current.motionBlurStrength, current.blurProfile, current.refreshRateScaling);
+    }
+
+    static void applySettings(boolean enabled, int fps, boolean enableOnStartup, ConfigEntries.BlurAlgorithm mode,
+                              float strength, ConfigEntries.BlurProfile profile, boolean scaling) {
+        if (fps < 24 || fps > 240) throw new IllegalArgumentException("Output FPS must be between 24 and 240");
+        if (mode == null || profile == null || !Float.isFinite(strength) || strength < 0 || strength > 2) throw new IllegalArgumentException("Invalid blur settings");
+        ConfigEntries current = getConfig();
+        boolean resetExposure = current.recordingOverlayEnabled != enabled || current.recordingOverlayTargetFPS != fps
+                || current.blurAlgorithm != mode || current.motionBlurStrength != strength || current.blurProfile != profile
+                || current.refreshRateScaling != scaling;
         current.recordingOverlayEnabled = enabled;
         current.recordingOverlayTargetFPS = fps;
         current.enableOnStartup = enableOnStartup;
+        current.blurAlgorithm = mode;
+        current.motionBlurStrength = strength;
+        current.blurProfile = profile;
+        current.refreshRateScaling = scaling;
         saveConfig();
         if (resetExposure) Minecraft.getInstance().execute(RecordingShaderManager::pauseOutput);
     }

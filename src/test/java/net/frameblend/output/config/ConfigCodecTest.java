@@ -5,6 +5,32 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ConfigCodecTest {
+    @Test public void allOutputModesRoundTripWithoutEnablingAnInGameEffect() {
+        for (var mode : ConfigEntries.BlurAlgorithm.values()) {
+            ConfigEntries config = new ConfigEntries();
+            config.blurAlgorithm = mode;
+            config.blurProfile = ConfigEntries.BlurProfile.WEIGHTED;
+            config.motionBlurStrength = 1.75f;
+            config.refreshRateScaling = false;
+            var loaded = ConfigCodec.read(ConfigCodec.write(config));
+            assertEquals(mode, loaded.config().blurAlgorithm);
+            assertEquals(ConfigEntries.BlurProfile.WEIGHTED, loaded.config().blurProfile);
+            assertEquals(1.75f, loaded.config().motionBlurStrength, 0);
+            assertFalse(loaded.config().refreshRateScaling);
+            assertFalse(loaded.rewrite());
+            assertTrue(loaded.errors().isEmpty());
+            assertFalse(loaded.config().recordingOverlayEnabled);
+        }
+    }
+
+    @Test public void invalidBlurSettingsDoNotEraseValidOutputPreferences() {
+        var loaded = ConfigCodec.read("{\"recordingOverlayTargetFPS\":144,\"enableOnStartup\":true,\"blurAlgorithm\":\"unknown\",\"blurProfile\":null,\"motionBlurStrength\":\"NaN\",\"refreshRateScaling\":\"true\"}");
+        assertEquals(4, loaded.errors().size());
+        assertEquals(144, loaded.config().recordingOverlayTargetFPS);
+        assertTrue(loaded.config().recordingOverlayEnabled);
+        assertEquals(ConfigEntries.BlurAlgorithm.FRAME_BLENDING, loaded.config().blurAlgorithm);
+        assertEquals(1, loaded.config().motionBlurStrength, 0);
+    }
     @Test public void nextLaunchUsesSavedPreferenceInsteadOfCurrentSessionToggle() {
         for (boolean startup : new boolean[]{false, true}) {
             ConfigEntries current = new ConfigEntries();
@@ -30,7 +56,7 @@ public class ConfigCodecTest {
         assertTrue(loaded.rewrite());
         assertTrue(loaded.errors().isEmpty());
         var saved = JsonParser.parseString(ConfigCodec.write(loaded.config())).getAsJsonObject();
-        assertEquals(2, saved.size());
+        assertEquals(6, saved.size());
         assertFalse(saved.has("velocityBlur"));
     }
 
@@ -58,7 +84,7 @@ public class ConfigCodecTest {
         for (int fps : new int[]{24, 240}) {
             var loaded = ConfigCodec.read("{\"recordingOverlayTargetFPS\":" + fps + ",\"enableOnStartup\":false}");
             assertEquals(fps, loaded.config().recordingOverlayTargetFPS);
-            assertFalse(loaded.rewrite());
+            assertTrue(loaded.rewrite());
             assertTrue(loaded.errors().isEmpty());
         }
     }

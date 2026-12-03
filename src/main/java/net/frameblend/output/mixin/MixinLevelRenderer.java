@@ -10,18 +10,36 @@ import net.frameblend.output.recording.RecordingShaderManager;
 import org.joml.Matrix4fc;
 import org.joml.Vector4f;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
+import org.joml.Matrix4f;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(value = LevelRenderer.class, priority = 800)
 public class MixinLevelRenderer {
+    @Unique private final Matrix4f fbo$view = new Matrix4f(), fbo$projection = new Matrix4f();
     @Inject(method = "render", at = @At("HEAD"))
     private void onRenderHead(GraphicsResourceAllocator resourceAllocator, DeltaTracker deltaTracker,
             boolean renderOutline, CameraRenderState cameraState, Matrix4fc modelViewMatrix,
             GpuBufferSlice terrainFog, Vector4f fogColor, boolean shouldRenderSky, CallbackInfo ci) {
-        if (ConfigManager.getConfig().recordingOverlayEnabled) {
+        var config = ConfigManager.getConfig();
+        if (config.recordingOverlayEnabled) {
             RecordingShaderManager.captureAllocator(resourceAllocator);
+            if (config.usesVelocityBlur() && config.motionBlurStrength > 0) {
+                fbo$view.set(modelViewMatrix);
+                fbo$projection.set(cameraState.projectionMatrix);
+                net.frameblend.output.util.IrisCompat.copyGbufferMatrices(fbo$view, fbo$projection);
+                RecordingShaderManager.captureCamera(net.minecraft.client.Minecraft.getInstance().level,
+                        fbo$view, fbo$projection, cameraState.pos.x(), cameraState.pos.y(), cameraState.pos.z());
+            }
         }
+    }
+
+    @Inject(method = "render", at = @At("TAIL"))
+    private void fbo$captureWorldDepth(GraphicsResourceAllocator resourceAllocator, DeltaTracker deltaTracker,
+            boolean renderOutline, CameraRenderState cameraState, Matrix4fc modelViewMatrix,
+            GpuBufferSlice terrainFog, Vector4f fogColor, boolean shouldRenderSky, CallbackInfo ci) {
+        RecordingShaderManager.captureSceneDepth();
     }
 }
